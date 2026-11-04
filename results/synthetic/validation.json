@@ -1,0 +1,62 @@
+[
+  {
+    "case": "parallel",
+    "geometry_N": 35,
+    "geometry_max_error_px": 0.0,
+    "normal_geometry_N": 35,
+    "normal_geometry_max_error_px": 0.0,
+    "surface_median_x_error_px": 0.5,
+    "inner_median_x_error_px": 1.0,
+    "segmented_thickness_MAE_px": 1.5448570115111946,
+    "normal_segmented_thickness_MAE_px": 1.5075059512629163,
+    "segmentation_note": "Синтетическая текстура; не оценка точности для реального WC."
+  },
+  {
+    "case": "inclined",
+    "geometry_N": 37,
+    "geometry_max_error_px": 9.947598300641403e-14,
+    "normal_geometry_N": 37,
+    "normal_geometry_max_error_px": 8.526512829121202e-14,
+    "surface_median_x_error_px": 0.05097930261734973,
+    "inner_median_x_error_px": 3.143401569056465,
+    "segmented_thickness_MAE_px": 2.925601709551488,
+    "normal_segmented_thickness_MAE_px": 2.882404906193115,
+    "segmentation_note": "Синтетическая текстура; не оценка точности для реального WC."
+  },
+  {
+    "case": "curved",
+    "geometry_N": 36,
+    "geometry_max_error_px": 0.00013147581140060538,
+    "normal_geometry_N": 41,
+    "normal_geometry_max_error_px": 0.00015365639258391184,
+    "surface_median_x_error_px": 0.10875578039792799,
+    "inner_median_x_error_px": 2.119024061075379,
+    "segmented_thickness_MAE_px": 2.0742235026657716,
+    "normal_segmented_thickness_MAE_px": 2.024252790258093,
+    "segmentation_note": "Синтетическая текстура; не оценка точности для реального WC."
+  },
+  {
+    "case": "rough",
+    "geometry_N": 49,
+    "geometry_max_error_px": 0.0,
+    "normal_geometry_N": 35,
+    "normal_geometry_max_error_px": 0.0,
+    "surface_median_x_error_px": 0.5,
+    "inner_median_x_error_px": 5.378150571206248,
+    "segmented_thickness_MAE_px": 5.820683529012176,
+    "normal_segmented_thickness_MAE_px": 6.05784044921819,
+    "segmentation_note": "Синтетическая текстура; не оценка точности для реального WC."
+  },
+  {
+    "case": "pores",
+    "geometry_N": 35,
+    "geometry_max_error_px": 0.0,
+    "normal_geometry_N": 35,
+    "normal_geometry_max_error_px": 0.0,
+    "surface_median_x_error_px": 0.5,
+    "inner_median_x_error_px": 1.0,
+    "segmented_thickness_MAE_px": 0.9556835059368356,
+    "normal_segmented_thickness_MAE_px": 0.9706123458521607,
+    "segmentation_note": "Синтетическая текстура; не оценка точности для реального WC."
+  }
+]

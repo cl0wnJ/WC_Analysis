@@ -1,0 +1,82 @@
+{
+  "kind": "SYNTHETIC",
+  "note": "Один образец; одинаковый известный размер пикселя, повороты без интерполяции. Не экспериментальные данные WC.",
+  "cases": [
+    {
+      "turns_ccw": 0,
+      "side": "RIGHT",
+      "shape": [
+        480,
+        640
+      ],
+      "um_per_px": 0.25,
+      "euclidean": {
+        "N": 25,
+        "mean_um": 22.029418398623033,
+        "max_difference_vs_0deg_um": 0.0
+      },
+      "normal": {
+        "N": 25,
+        "mean_um": 22.039540486962256,
+        "max_difference_vs_0deg_um": 0.0
+      }
+    },
+    {
+      "turns_ccw": 1,
+      "side": "TOP",
+      "shape": [
+        640,
+        480
+      ],
+      "um_per_px": 0.25,
+      "euclidean": {
+        "N": 25,
+        "mean_um": 22.029418398623033,
+        "max_difference_vs_0deg_um": 7.105427357601002e-15
+      },
+      "normal": {
+        "N": 25,
+        "mean_um": 22.039540486962256,
+        "max_difference_vs_0deg_um": 2.4868995751603507e-14
+      }
+    },
+    {
+      "turns_ccw": 2,
+      "side": "LEFT",
+      "shape": [
+        480,
+        640
+      ],
+      "um_per_px": 0.25,
+      "euclidean": {
+        "N": 25,
+        "mean_um": 22.029418398623033,
+        "max_difference_vs_0deg_um": 1.0658141036401503e-14
+      },
+      "normal": {
+        "N": 25,
+        "mean_um": 22.039540486962256,
+        "max_difference_vs_0deg_um": 2.4868995751603507e-14
+      }
+    },
+    {
+      "turns_ccw": 3,
+      "side": "BOTTOM",
+      "shape": [
+        640,
+        480
+      ],
+      "um_per_px": 0.25,
+      "euclidean": {
+        "N": 25,
+        "mean_um": 22.029418398623033,
+        "max_difference_vs_0deg_um": 3.552713678800501e-15
+      },
+      "normal": {
+        "N": 25,
+        "mean_um": 22.039540486962256,
+        "max_difference_vs_0deg_um": 3.552713678800501e-15
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+[
+  {
+    "file": "D-0(1).tif",
+    "same_source_hash": true,
+    "same_parameters": true,
+    "surface_max_change_px": 0.0,
+    "inner_max_change_px": 0.0
+  },
+  {
+    "file": "L-2.tif",
+    "same_source_hash": true,
+    "same_parameters": true,
+    "surface_max_change_px": 0.0,
+    "inner_max_change_px": 0.0
+  },
+  {
+    "file": "R-1.tif",
+    "same_source_hash": true,
+    "same_parameters": true,
+    "surface_max_change_px": 0.0,
+    "inner_max_change_px": 0.0
+  },
+  {
+    "file": "U-1_LQ.tif",
+    "same_source_hash": true,
+    "same_parameters": true,
+    "surface_max_change_px": 0.0,
+    "inner_max_change_px": 0.0
+  }
+]

@@ -1,0 +1,120 @@
+[
+  {
+    "file": "R-2.tif",
+    "available": false,
+    "note": "Файл отсутствует; результаты не подставлялись."
+  },
+  {
+    "file": "R-1.tif",
+    "available": true,
+    "sha256_before_after": "27689b8d78b3aa9c4f9694a993b9f0fdc748ccc1813f21823d9be5ad483cdb24",
+    "orientation": "RIGHT",
+    "orientation_scores": {
+      "RIGHT": 0.981042654028436,
+      "LEFT": 0.0,
+      "TOP": 0.0,
+      "BOTTOM": 0.0
+    },
+    "bar_length_px": 250.0,
+    "nominal_um": 50,
+    "scale_confirmed": false,
+    "N_candidate_measurements": 50,
+    "max_Q_to_surface_error_px": 0.0,
+    "surface_y_range": [
+      0.0,
+      843.0
+    ],
+    "segmentation_reliable": true,
+    "warnings": [
+      "ПРЕДВАРИТЕЛЬНАЯ граница: требуется визуальная проверка оператором.",
+      "Текстура характеризует переход структуры, но не доказывает размер отдельных зёрен.",
+      "Автопоиск может выбрать другой текстурный переход. Проверьте весь контур."
+    ],
+    "status": "ПРЕДВАРИТЕЛЬНО: границы не подтверждены"
+  },
+  {
+    "file": "L-2.tif",
+    "available": true,
+    "sha256_before_after": "dc8b7cb8935679e4dfca1925e34246c7c5f2e103055b397811c75576bdaece0e",
+    "orientation": "LEFT",
+    "orientation_scores": {
+      "RIGHT": 0.0,
+      "LEFT": 0.9928909952606635,
+      "TOP": 0.0,
+      "BOTTOM": 0.0
+    },
+    "bar_length_px": 250.0,
+    "nominal_um": 50,
+    "scale_confirmed": false,
+    "N_candidate_measurements": 50,
+    "max_Q_to_surface_error_px": 0.0,
+    "surface_y_range": [
+      0.0,
+      843.0
+    ],
+    "segmentation_reliable": true,
+    "warnings": [
+      "ПРЕДВАРИТЕЛЬНАЯ граница: требуется визуальная проверка оператором.",
+      "Текстура характеризует переход структуры, но не доказывает размер отдельных зёрен.",
+      "Автопоиск может выбрать другой текстурный переход. Проверьте весь контур."
+    ],
+    "status": "ПРЕДВАРИТЕЛЬНО: границы не подтверждены"
+  },
+  {
+    "file": "U-1_LQ.tif",
+    "available": true,
+    "sha256_before_after": "593121613bfa5dd50567e24488a5faae7d618e8500b06210f7c1233acad2f83c",
+    "orientation": "TOP",
+    "orientation_scores": {
+      "RIGHT": 0.0,
+      "LEFT": 0.0,
+      "TOP": 0.96484375,
+      "BOTTOM": 0.0
+    },
+    "bar_length_px": 250.0,
+    "nominal_um": 50,
+    "scale_confirmed": false,
+    "N_candidate_measurements": 76,
+    "max_Q_to_surface_error_px": 0.0,
+    "surface_y_range": [
+      229.5,
+      277.4477876451622
+    ],
+    "segmentation_reliable": true,
+    "warnings": [
+      "ПРЕДВАРИТЕЛЬНАЯ граница: требуется визуальная проверка оператором.",
+      "Текстура характеризует переход структуры, но не доказывает размер отдельных зёрен.",
+      "Автопоиск может выбрать другой текстурный переход. Проверьте весь контур."
+    ],
+    "status": "ПРЕДВАРИТЕЛЬНО: границы не подтверждены"
+  },
+  {
+    "file": "D-0(1).tif",
+    "available": true,
+    "sha256_before_after": "4a1655753c262b3364d06ef6d2a17b8980186539875c08be64ad021d0c927e28",
+    "orientation": "BOTTOM",
+    "orientation_scores": {
+      "RIGHT": 0.0,
+      "LEFT": 0.0,
+      "TOP": 0.0,
+      "BOTTOM": 0.98046875
+    },
+    "bar_length_px": 250.0,
+    "nominal_um": 50,
+    "scale_confirmed": false,
+    "N_candidate_measurements": 71,
+    "max_Q_to_surface_error_px": 5.684341886080802e-14,
+    "surface_y_range": [
+      469.59053575348094,
+      513.5
+    ],
+    "segmentation_reliable": false,
+    "warnings": [
+      "ПРЕДВАРИТЕЛЬНАЯ граница: требуется визуальная проверка оператором.",
+      "Текстура характеризует переход структуры, но не доказывает размер отдельных зёрен.",
+      "Автопоиск может выбрать другой текстурный переход. Проверьте весь контур.",
+      "Граница ненадёжна: значительная часть пути прижата к зоне поверхности. Возможен выбор перехода образец–фон вместо перехода размеров зёрен. Задайте ориентир или исправьте G."
+    ],
+    "status": "НЕНАДЁЖНАЯ G: требуется ручная коррекция границы"
+  }
+]
