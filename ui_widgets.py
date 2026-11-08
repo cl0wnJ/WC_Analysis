@@ -3,11 +3,27 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt,QSize
 from PySide6.QtGui import QColor,QWheelEvent
-from PySide6.QtWidgets import QComboBox,QDoubleSpinBox,QSpinBox,QTabBar,QTabWidget,QWidget
+from PySide6.QtWidgets import (QComboBox,QDoubleSpinBox,QSpinBox,QTabBar,QTabWidget,
+                              QWidget,QListView,QStyledItemDelegate)
 
 
 class SafeComboBox(QComboBox):
     """Список изменяется щелчком или клавиатурой, но не случайным колесом."""
+    def __init__(self,parent: QWidget|None=None) -> None:
+        """Рисовать пункты Qt с явными цветами, включая тёмную тему Windows."""
+        super().__init__(parent)
+        # Нативный делегат Windows может брать белый текст из системной темы
+        # для нашего белого popup. QListView и обычный делегат используют QSS.
+        view=QListView(self)
+        view.setItemDelegate(QStyledItemDelegate(view))
+        view.setStyleSheet('QListView { background:white; color:#24344b; '
+                          'selection-background-color:#d7e8ff; selection-color:#183858; '
+                          'border:1px solid #ccd8e7; outline:0; } '
+                          'QListView::item { min-height:24px; padding:4px 8px; } '
+                          'QListView::item:selected { background:#d7e8ff; color:#183858; } '
+                          'QListView::item:disabled { color:#8795a8; }')
+        self.setView(view)
+
     def wheelEvent(self,event: QWheelEvent) -> None:
         """Передать прокрутку родителю, не меняя выбранный пункт."""
         event.ignore()
@@ -76,8 +92,9 @@ QPushButton:disabled { color:#96a3b3; background:#eef2f7; }
 QPushButton#primaryAction { background:#2563b9; color:white; border-color:#2563b9; font-weight:600; }
 QPushButton#primaryAction:hover { background:#1b519c; }
 QPushButton#exportAction { background:#edf9f5; color:#14634f; border-color:#a6d8c8; font-weight:600; }
-QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox { background:white; border:1px solid #ced9e7;
-  border-radius:5px; padding:4px; min-height:21px; selection-background-color:#caddfa; }
+QLineEdit,QComboBox,QSpinBox,QDoubleSpinBox { background:white; color:#24344b; border:1px solid #ced9e7;
+  border-radius:5px; padding:4px; min-height:21px; selection-background-color:#caddfa; selection-color:#183858; }
+QComboBox:disabled,QLineEdit:disabled,QSpinBox:disabled,QDoubleSpinBox:disabled { color:#8795a8; }
 QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QDoubleSpinBox:focus { border-color:#4788d2; }
 QTextEdit,QTableWidget { background:white; color:#24344b; border:1px solid #dce4f0;
   border-radius:7px; selection-background-color:#d7e8ff; selection-color:#183858; }
