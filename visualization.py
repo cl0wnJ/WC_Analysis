@@ -11,6 +11,7 @@ from scipy import stats as spstats
 from typing import TYPE_CHECKING,Any
 from numpy.typing import ArrayLike,NDArray
 from measurements import Measurement
+from statistics import MODEL_LABELS,format_distribution_parameters
 import textwrap
 
 if TYPE_CHECKING:
@@ -88,7 +89,9 @@ def histogram_figure(values: ArrayLike,k: float|None=None,fits: Sequence[dict[st
                 dist = {'normal':spstats.norm,'lognormal':spstats.lognorm,'emg':spstats.exponnorm}.get(fit['name'])
                 if params and dist:
                     multiplier=1 if density else len(a)*float(np.mean(np.diff(edges)))
-                    ax.plot(xx,dist.pdf(xx,*params)*multiplier,label=fit['name'])
+                    # Параметры разбиваются по строкам, чтобы EMG не сжимала ось.
+                    parameter_lines=format_distribution_parameters(fit,'мкм' if k is not None else 'px',separator='\n')
+                    ax.plot(xx,dist.pdf(xx,*params)*multiplier,label=MODEL_LABELS.get(fit['name'],fit['name'])+'\n'+parameter_lines)
         ax.legend()
     unit = "мкм" if k is not None else "px"
     ax.set(xlabel=f"Толщина, {unit}",ylabel=f"Плотность, 1/{unit}" if density else 'Частота, число отсчётов',
@@ -158,7 +161,7 @@ def distributions_figure(items: Sequence[BatchItem],*,bins: int=20,density: bool
     if len(usable)==1:
         item=usable[0];p=item.project
         from statistics import fit_distributions
-        fits=[f for f in fit_distributions(p.values(preview=True),p.independent) if f['name'] in models] if models else []
+        fits=fit_distributions(p.values(preview=True),p.independent,models=models) if models else []
         fig=histogram_figure(p.values(preview=True),p.display_k,fits,
                              Path(item.path).name+' · '+p.status,bins=bins,density=density)
         return fig
@@ -175,13 +178,13 @@ def distributions_figure(items: Sequence[BatchItem],*,bins: int=20,density: bool
                             label=Path(item.path).name+(' *' if not p.boundaries_reviewed else ''),color=color)
             ax.axvline(a.mean(),color=color,ls='--',lw=.8)
             ax.axvline(np.median(a),color=color,ls=':',lw=.8)
-            for fit in fit_distributions(a,p.independent) if models else []:
+            for fit in fit_distributions(a,p.independent,models=models) if models else []:
                 if fit['name'] not in models or not fit['parameters']:continue
                 dist={'normal':spstats.norm,'lognormal':spstats.lognorm,'emg':spstats.exponnorm}[fit['name']]
                 x=np.linspace(max(0,a.min()-.1*np.ptp(a)),a.max()+.1*np.ptp(a),250)
                 multiplier=1 if density else len(a)*float(np.mean(np.diff(edges)))
                 ax.plot(x,dist.pdf(x,*fit['parameters'])*multiplier,color=color,lw=.8,alpha=.6,
-                        label=Path(item.path).name+' '+fit['name'])
+                        label=Path(item.path).name+' '+MODEL_LABELS[fit['name']])
         ax.legend(fontsize=8,ncol=2 if len(usable)>3 else 1)
     ax.set(xlabel='Толщина слоя WC, мкм',ylabel='Плотность вероятности, 1/мкм' if density else 'Частота, число отсчётов',
            title='Распределения выбранных полей\nПунктир — среднее; точки — медиана; * предварительные границы')

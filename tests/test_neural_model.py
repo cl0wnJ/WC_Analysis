@@ -61,6 +61,22 @@ def test_heldout_groups_and_cancel_do_not_replace_model(tmp_path):
     assert sha256(path)==before
 
 
+def test_fine_tuning_keeps_parent_and_cannot_reuse_its_seen_validation(tmp_path):
+    torch_module()
+    from neural_model import train_model,load_checkpoint
+    data=dataset(tmp_path,2)
+    parent=train_model(data,tmp_path/'parent',epochs=1,steps_per_epoch=1,patch=64,batch_size=1,base=8,device='cpu',validation_fraction=0)
+    before=sha256(parent)
+    with pytest.raises(ValueError,match='новый файл'):
+        train_model(data,parent,epochs=1,steps_per_epoch=1,patch=64,batch_size=1,device='cpu',initial_model=parent)
+    with pytest.raises(ValueError,match='проверочную группу'):
+        train_model(data,tmp_path/'leaked',epochs=1,steps_per_epoch=1,patch=64,batch_size=1,device='cpu',initial_model=parent)
+    path=train_model(data,tmp_path/'refined',epochs=1,steps_per_epoch=1,patch=64,batch_size=1,device='cpu',initial_model=parent,validation_fraction=0)
+    _,metadata,_=load_checkpoint(path,'cpu')
+    assert sha256(parent)==before and metadata['initial_model_sha256']==before
+    assert metadata['validation_dice'] is None and len(metadata['prior_seen_sources'])==2
+
+
 @pytest.mark.parametrize('side',['RIGHT','LEFT','TOP','BOTTOM'])
 def test_neural_mask_returns_original_coordinates_and_unvalidated_state(tmp_path,monkeypatch,side):
     import cv2

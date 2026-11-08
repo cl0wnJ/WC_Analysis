@@ -48,6 +48,7 @@ secrets.*.json
 .wc_analysis.ini
 .wc_analysis.ini.*
 **/validation_preferences.ini
+**/ui_preferences.ini
 **/settings.ini
 .vscode/
 .idea/

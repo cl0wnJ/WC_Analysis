@@ -121,8 +121,18 @@ def check_simple_polyline(points: ArrayLike) -> None:
         except ValueError as exc:raise ValueError('Внутренняя граница имеет самопересечение.') from exc
 
 
+def endpoint_is_excluded(point: ArrayLike,mask: NDArray[np.bool_]|None) -> bool:
+    """Надпись скрывает конец P/Q, но не отменяет длину через середину отрезка."""
+    if mask is None:return False
+    p=np.asarray(point,float);h,w=mask.shape
+    x0,y0=np.ceil(p-.5-1e-10).astype(int);x1,y1=np.floor(p+.5+1e-10).astype(int)
+    # На границе ячеек учитываются обе соседние клетки. Иначе округление
+    # ровно половинной координаты меняло бы результат после поворота.
+    return bool(x0<0 or x1>=w or y0<0 or y1>=h or mask[y0:y1+1,x0:x1+1].any())
+
+
 def measure(surface: ArrayLike,inner: ArrayLike,step: float=20.0,method: str='euclidean',
-            exclusion_mask: ArrayLike|None=None,normal_window: float=15.0) -> list[Measurement]:
+            exclusion_mask: ArrayLike|None=None,normal_window: float=15.0,*,endpoint_mask: ArrayLike|None=None) -> list[Measurement]:
     """Локальная толщина: G→S минимум либо S→G первое пересечение нормали.
 
     exclusion_mask=True означает запрещённые пиксели. Отклоняется весь отрезок.
@@ -135,6 +145,8 @@ def measure(surface: ArrayLike,inner: ArrayLike,step: float=20.0,method: str='eu
     if not np.isfinite(normal_window) or normal_window<=0:raise ValueError("Окно нормали должно быть положительным.")
     mask=None if exclusion_mask is None else np.asarray(exclusion_mask,bool)
     if mask is not None and mask.ndim!=2:raise ValueError("Маска должна быть двумерной.")
+    ends_mask=None if endpoint_mask is None else np.asarray(endpoint_mask,bool)
+    if ends_mask is not None and ends_mask.ndim!=2:raise ValueError('Маска концов должна быть двумерной.')
     _check_nonintersecting(s,g)
     result=[];sa=polyline_arc(s);ga=polyline_arc(g)
     if method=='euclidean':
@@ -163,7 +175,7 @@ def measure(surface: ArrayLike,inner: ArrayLike,step: float=20.0,method: str='eu
             pairs.append((p,q,float(np.linalg.norm(p-q)),sarc,iarc,sarc<1e-8 or sa[-1]-sarc<1e-8))
         iterator=pairs
     for p,q,d,sarc,iarc,endpoint in iterator:
-        if d<=1e-9 or _excluded(p,q,mask):continue
+        if d<=1e-9 or _excluded(p,q,mask) or endpoint_is_excluded(p,ends_mask) or endpoint_is_excluded(q,ends_mask):continue
         result.append(dict(p_x=float(p[0]),p_y=float(p[1]),q_x=float(q[0]),q_y=float(q[1]),
                            distance_px=float(d),surface_arc_px=float(sarc),inner_arc_px=float(iarc),
                            method=method,endpoint=bool(endpoint)))

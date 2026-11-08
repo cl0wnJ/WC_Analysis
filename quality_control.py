@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
-from measurements import measure, polyline_arc, project_points
+from measurements import measure,polyline_arc,project_points,endpoint_is_excluded
 from orientation import Frame, detect_orientation, validate_layer
 
 if TYPE_CHECKING:
@@ -110,12 +110,16 @@ def project_fingerprint(project: Project, *, geometry_only: bool = False) -> str
         'bottom': project.bottom, 'rectangles': project.rectangles,
         'orientation': project.orientation, 'detected': project.detected_orientation,
         'method': project.method, 'step': project.step, 'normal_window': project.normal_window,
+        'service_rectangles':project.service_rectangles,'exclude_service_marks':project.exclude_service_marks,
     }
     if not geometry_only:
         data.update(rows=project.rows, calibration=asdict(project.calibration) if project.calibration else None,
                     reliable=project.diagnostics.get('segmentation_reliable'), footer_limit=project.footer_limit,
                     representation=project.diagnostics.get('boundary_representation'),
                     backend=project.segmentation_backend,model_path=project.model_path,
+                    photometric_gain=project.diagnostics.get('photometric_gain'),
+                    photometry_retry=project.diagnostics.get('legacy_photometry_retry'),
+                    model_warning=project.diagnostics.get('model_warning'),
                     model_sha256=project.diagnostics.get('model_sha256'))
     digest.update(json.dumps(data, sort_keys=True, default=str).encode('utf-8'))
     return digest.hexdigest()
@@ -129,16 +133,17 @@ def _rotation_error(project: Project, config: ValidationConfig) -> float:
     """
     shape = (project.bottom, project.gray.shape[1])
     mask = project.measurement_exclusion_mask()[:project.bottom]
+    endmask=project.service_endpoint_mask()[:project.bottom]
     support = project.inner if project.method == 'euclidean' else project.surface
     step = max(project.step, polyline_arc(support)[-1] / config.rotation_sample_limit)
-    reference = measure(project.surface, project.inner, step, project.method, mask, project.normal_window)
+    reference = measure(project.surface, project.inner, step, project.method, mask, project.normal_window,endpoint_mask=endmask)
     if not reference:
         raise ValueError('Нет допустимых отрезков для поворотной проверки.')
     maximum = 0.0
     for side in ('BOTTOM', 'LEFT', 'TOP'):  # Frame задаёт 90°, 180°, 270° CCW.
         frame = Frame(shape, side)
         rotated = measure(frame.to_canonical(project.surface), frame.to_canonical(project.inner),
-                          step, project.method, frame.image(mask), project.normal_window)
+                          step, project.method, frame.image(mask), project.normal_window,endpoint_mask=frame.image(endmask))
         if len(rotated) != len(reference):
             raise ValueError('Поворот изменил количество допустимых локальных отрезков.')
         for before, after in zip(reference, rotated):
@@ -205,6 +210,8 @@ def evaluate_quality(project: Project, config: ValidationConfig | None = None) -
         d = np.array([r['distance_px'] for r in rows], float)
         measurement_ok &= bool(np.isfinite(d).all() and np.all(d > 0))
         measurement_ok &= bool(np.allclose(d, np.linalg.norm(p-q, axis=1), atol=1e-7, rtol=1e-9))
+        endpoints_mask=project.service_endpoint_mask()
+        measurement_ok &= not any(endpoint_is_excluded(point,endpoints_mask) for point in np.vstack((p,q)))
         if geometry_ok:
             _, error_p, _, _ = project_points(p, project.inner)
             _, error_q, _, _ = project_points(q, project.surface)
@@ -253,9 +260,12 @@ def evaluate_quality(project: Project, config: ValidationConfig | None = None) -
         _ = project.valid
         footer_ok = project.footer_limit is None or project.bottom <= project.footer_limit
         if project.calibration and project.calibration.source == 'auto':
-            footer_ok &= bool(np.all(np.asarray(project.calibration.points)[:, 1] >= project.bottom))
+            points=np.rint(project.calibration.points).astype(int)
+            h,w=project.gray.shape
+            inside=(points[:,0]>=0)&(points[:,0]<w)&(points[:,1]>=0)&(points[:,1]<h)
+            footer_ok &= bool(inside.all() and not np.any(project.valid[points[:,1],points[:,0]]))
         add('roi', 'Служебная область', footer_ok,
-            f'ROI: y < {project.bottom}; подписи и линейка не должны входить в анализ.', 'error')
+            f'Анализ до y={project.bottom}; маскируются только штрихи подписей и линейка, соседняя структура сохраняется.', 'error')
     except ValueError as exc:
         add('roi', 'Служебная область', False, str(exc), 'error')
 

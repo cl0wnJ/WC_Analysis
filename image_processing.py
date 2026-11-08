@@ -27,6 +27,17 @@ class Calibration:
     nominal_confirmed: bool = False
     detection_reliable: bool = False
 
+    def set_nominal(self,length_um: float|None) -> bool:
+        """Изменить физическую подпись, сохранив концы и отменив старый масштаб."""
+        if length_um is not None and (not np.isfinite(length_um) or length_um<=0):
+            raise ValueError('Номинал должен быть положительным или неизвестным.')
+        if self.length_um==length_um:return False
+        # Ранее проверенные вручную концы остаются надёжными, но новая
+        # физическая длина требует отдельного подтверждения.
+        self.detection_reliable=bool(self.detection_reliable or self.confirmed)
+        self.length_um=length_um;self.confirmed=False;self.nominal_confirmed=False
+        return True
+
     @property
     def length_px(self) -> float:
         """Евклидова длина между двумя концами в исходных пикселях."""
@@ -140,3 +151,63 @@ def analysis_mask(shape: tuple[int,int],bottom: int,rectangles: Sequence[Sequenc
         y0, y1 = sorted((int(np.floor(y0)), int(np.ceil(y1))))
         valid[max(0,y0):min(h,y1+1), max(0,x0):min(w,x1+1)] = False
     return valid
+
+
+def detect_service_marks(gray: NDArray) -> list[list[int]]:
+    """Маски букв и линейки вместо удаления всей нижней полосы SEM.
+
+    Белые насыщенные штрихи ищутся только в нижней четверти. Крупные
+    светлые зёрна отклоняются по форме; текст подтверждается соседними
+    компонентами с общей базовой строкой. Закрытые буквами пиксели не
+    восстанавливаются для измерений: inpainting допустим только для признаков.
+    """
+    h,w=gray.shape;white=(gray>=.965).astype(np.uint8);white[:int(.75*h)]=0
+    _,_,stats,_=cv2.connectedComponentsWithStats(white,8)
+    candidates=[];bars=[]
+    for x,y,bw,bh,area in stats[1:]:
+        x,y,bw,bh,area=map(int,(x,y,bw,bh,area))
+        if 25<=bw<=.4*w and 2<=bh<=15 and bw/bh>=8 and area/(bw*bh)>.65:
+            bars.append([x,y,x+bw-1,y+bh-1]);continue
+        if 3<=bw<=.10*w and 8<=bh<=.085*h and area>=15 and area/(bw*bh)<.90:
+            candidates.append([x,y,x+bw-1,y+bh-1])
+    boxes=list(bars)
+    for box in candidates:
+        x0,y0,x1,y1=box;cy=(y0+y1)/2;bh=y1-y0+1
+        neighbors=[b for b in candidates if abs((b[1]+b[3])/2-cy)<max(8,bh*.35)
+                   and abs((b[3]-b[1]+1)-bh)<max(10,bh*.45)]
+        if len(neighbors)>=3:boxes.append(box)
+    return [[max(0,x0-3),max(0,y0-3),min(w-1,x1+3),min(h-1,y1+3)] for x0,y0,x1,y1 in boxes]
+
+
+def suggest_analysis_extent(gray: NDArray,marks: Sequence[Sequence[int]]|None=None) -> int:
+    """Сохранить всю видимую структуру; отсечь только сплошной чёрный хвост.
+
+    Подписи поверх материала не уменьшают ROI. Если снизу действительно
+    имеется пустое поле/чёрная панель, используется первая строка этого
+    непрерывного хвоста, а не фиксированные 88% высоты изображения.
+    """
+    h,w=gray.shape;marks=detect_service_marks(gray) if marks is None else marks
+    valid=np.ones((h,w),bool)
+    for x0,y0,x1,y1 in marks:valid[y0:y1+1,x0:x1+1]=False
+    dark=((gray<.055)&valid).sum(axis=1)/np.maximum(valid.sum(axis=1),1)
+    end=h
+    while end>max(32,int(.55*h)) and dark[end-1]>.995:end-=1
+    # Одиночная тёмная строка не является служебной панелью.
+    if h-end<8:return h
+    # У нижней поверхности оставляем небольшой участок реального внешнего
+    # фона: обрезка ровно перед первой чёрной строкой удалила бы саму S.
+    # При боковой поверхности и отдельной нижней панели обрезка допустима.
+    from orientation import detect_orientation
+    side=detect_orientation(gray,end,valid).side
+    return min(h,end+max(12,round(h*.035))) if side in (None,'BOTTOM') else end
+
+
+def remove_service_marks(gray: NDArray,valid: NDArray[np.bool_]) -> NDArray[np.float32]:
+    """Заполнить исключённые штрихи только в рабочем входе алгоритма.
+
+    Маска измерений остаётся запрещающей: восстановленные значения не
+    используются как наблюдаемые пиксели и не меняют исходное изображение.
+    """
+    if np.all(valid):return np.asarray(gray,np.float32)
+    cleaned=cv2.inpaint(as_uint8(gray),(~valid).astype(np.uint8),5,cv2.INPAINT_TELEA)
+    return cleaned.astype(np.float32)/255

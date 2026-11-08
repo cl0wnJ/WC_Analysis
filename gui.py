@@ -18,10 +18,12 @@ from matplotlib import get_data_path
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg,NavigationToolbar2QT
 from image_processing import as_uint8,Calibration
 from workflow import Project,export_results
-from statistics import summarize,fit_distributions
-from visualization import thickness_figure,histogram_figure
+from statistics import summarize,fit_distributions,distribution_parameters,MODEL_LABELS,SUMMARY_LABELS
+from visualization import histogram_figure
 from orientation import SIDE_LABELS,edit_contour,detect_orientation
 from app_settings import ApplicationSettings
+from ui_widgets import (SafeComboBox as QComboBox,SafeSpinBox as QSpinBox,
+                        SafeDoubleSpinBox as QDoubleSpinBox,SafeTabWidget as QTabWidget,apply_theme)
 
 
 class AnalysisWorker(QThread):
@@ -120,29 +122,31 @@ class MainWindow(QMainWindow):
         self.resize(1450,960);self.project=None;self.worker=None;self.points=[];self.surface_manual=False;self.batch_dialog=None
         self.neural_dialog=None
         root=QWidget();layout=QVBoxLayout(root);self.setCentralWidget(root)
-        title=QLabel('WC  /  Количественный анализ слоя по SEM')
-        title.setStyleSheet('font-size:21px;font-weight:600;color:#1e526c;padding:8px')
+        title=QLabel('WC ANALYSIS  ·  Толщина крупнозернистого слоя')
+        title.setStyleSheet('font-size:21px;font-weight:600;color:#244b76;padding:8px')
         layout.addWidget(title)
         toolbar=QHBoxLayout();layout.addLayout(toolbar)
-        self.open_button=self._button(toolbar,'Открыть изображение',self.open_image)
+        self.open_button=self._button(toolbar,'Загрузить снимок',self.open_image)
         self.project_button=self._button(toolbar,'Открыть проект',self.open_project)
-        self.analyze_button=self._button(toolbar,'Автоматический анализ',self.analyze)
+        self.analyze_button=self._button(toolbar,'Найти границы',self.analyze);self.analyze_button.setObjectName('primaryAction')
         self.save_button=self._button(toolbar,'Сохранить проект',self.save_project)
-        self.export_button=self._button(toolbar,'Экспорт результатов',self.export)
-        self.batch_button=self._button(toolbar,'Пакетный анализ',self.open_batch)
-        toolbar.addStretch();self._button(toolbar,'Вписать в окно',self.fit)
+        self.export_button=self._button(toolbar,'Экспорт снимка',self.export);self.export_button.setObjectName('exportAction')
+        self.batch_button=self._button(toolbar,'Пакетная обработка',self.open_batch)
+        toolbar.addStretch();self._button(toolbar,'Вписать изображение',self.fit)
+        self.status_banner=QLabel('Загрузите снимок → проверьте длину линейки → найдите и проверьте границы.')
+        self.status_banner.setWordWrap(True);self.status_banner.setObjectName('statusBanner');layout.addWidget(self.status_banner)
         splitter=QSplitter();self.main_splitter=splitter;layout.addWidget(splitter,1)
         scroll=QScrollArea();scroll.setWidgetResizable(True);scroll.setMinimumWidth(310);scroll.setMaximumWidth(400)
         side=QWidget();self.sidebar=side;panel=QVBoxLayout(side);scroll.setWidget(side);splitter.addWidget(scroll)
-        calbox=QGroupBox('Масштаб');calform=QFormLayout(calbox);calform.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        calbox=QGroupBox('1. Масштаб снимка');calform=QFormLayout(calbox);calform.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.scale_length=QDoubleSpinBox();self.scale_length.setRange(0,1e6);self.scale_length.setDecimals(3)
         self.scale_length.setSpecialValueText('Укажите номинал');self.scale_length.setValue(self.settings.default_scale_um)
         self.scale_length.valueChanged.connect(self.calibration_changed)
-        calform.addRow('Номинал, мкм',self.scale_length)
+        calform.addRow('Подпись линейки, мкм',self.scale_length)
         self.scale_label=QLabel('Не определён');self.scale_label.setWordWrap(True);calform.addRow(self.scale_label)
         self.scale_confirm=QCheckBox('Линейка и номинал проверены');self.scale_confirm.toggled.connect(self.confirm_scale)
         calform.addRow(self.scale_confirm);panel.addWidget(calbox)
-        params=QGroupBox('Анализ');form=QFormLayout(params);form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        params=QGroupBox('2. Поиск и измерение');form=QFormLayout(params);form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.orientation=QComboBox()
         for key in ('AUTO','LEFT','RIGHT','TOP','BOTTOM'):self.orientation.addItem(SIDE_LABELS[key],key)
         self.orientation.currentIndexChanged.connect(self.orientation_changed)
@@ -150,19 +154,23 @@ class MainWindow(QMainWindow):
         self.orientation_label=QLabel('Сторона не определена');self.orientation_label.setWordWrap(True);form.addRow(self.orientation_label)
         self.segmentation_mode=QComboBox();self.segmentation_mode.addItem('Текстурный (прежний)','texture')
         self.segmentation_mode.addItem('U-Net · экспериментальный','neural');form.addRow('Поиск границы',self.segmentation_mode)
-        default_model=Path(__file__).parent/'models'/'D4_experimental.wcmodel.npz'
+        default_model=Path(__file__).parent/'models'/'WC_references_v2_refined.wcmodel.npz'
+        if not default_model.exists():default_model=default_model.with_name('WC_references_v2.wcmodel.npz')
+        if not default_model.exists():default_model=default_model.with_name('D4_experimental.wcmodel.npz')
         self.model_file=QLineEdit(str(self.settings.value('neural/model_path',str(default_model) if default_model.exists() else '')))
         self.model_file.setPlaceholderText('Обученная модель *.wcmodel.npz');form.addRow('Модель U-Net',self.model_file)
-        model_buttons=QHBoxLayout();self._button(model_buttons,'Модель…',self.choose_neural_model)
-        self.training_button=self._button(model_buttons,'Разметки / обучение…',self.open_neural_training);form.addRow(model_buttons)
+        model_buttons=QHBoxLayout();self._button(model_buttons,'Выбрать модель',self.choose_neural_model)
+        self.training_button=self._button(model_buttons,'Разметка и обучение',self.open_neural_training);form.addRow(model_buttons)
         self.neural_device=QComboBox()
         for label,key in [('Авто: CUDA / CPU','auto'),('NVIDIA CUDA','cuda'),('CPU','cpu')]:self.neural_device.addItem(label,key)
         form.addRow('Устройство сети',self.neural_device)
         self.bottom=QSpinBox();self.bottom.setRange(32,100000);self.bottom.setValue(844)
-        form.addRow('ROI: y <',self.bottom)
+        form.addRow('Нижняя строка, px',self.bottom)
+        self.full_image_button=QPushButton('Найти по всему снимку');self.full_image_button.clicked.connect(self.analyze_full_structure)
+        form.addRow(self.full_image_button)
         self.sensitivity=QDoubleSpinBox();self.sensitivity.setRange(.25,4);self.sensitivity.setSingleStep(.25);self.sensitivity.setValue(1)
         form.addRow('Чувствительность',self.sensitivity)
-        tip=QLabel('ROI и чувствительность применяются при анализе. Бóльшая чувствительность сужает коридор ориентира.')
+        tip=QLabel('Надписи исключаются точечно. Чувствительность задаёт ширину поиска около ручного ориентира в классическом режиме.')
         tip.setWordWrap(True);form.addRow(tip)
         self.step=QDoubleSpinBox();self.step.setRange(.5,10000);self.step.setValue(20);self.step.setSuffix(' px')
         form.addRow('Шаг по дуге',self.step);self.step.valueChanged.connect(self.recalculate)
@@ -171,7 +179,7 @@ class MainWindow(QMainWindow):
         self.normal_window=QDoubleSpinBox();self.normal_window.setRange(1,500);self.normal_window.setValue(15);self.normal_window.setSuffix(' px')
         form.addRow('Окно касательной',self.normal_window);self.normal_window.valueChanged.connect(self.recalculate)
         panel.addWidget(params)
-        editbox=QGroupBox('Разметка мышью');editform=QVBoxLayout(editbox)
+        editbox=QGroupBox('3. Исправление границ');editform=QVBoxLayout(editbox)
         self.mode=QComboBox()
         for label,key in [('Перемещение','pan'),('Ориентир G → уточнение','guide'),('Правка S (красная)','surface'),
                           ('Правка G (синяя)','inner'),('Полная свободная кривая G','inner_curve'),('Масштаб: 2 точки','scale'),('Исключить прямоугольник','exclude'),('Проверка измерения','inspect')]:
@@ -191,11 +199,10 @@ class MainWindow(QMainWindow):
         self.tabs=QTabWidget();splitter.addWidget(self.tabs);splitter.setSizes([330,1100])
         self.view=ImageView();self.view.clicked.connect(self.add_point);self.view.undoPoint.connect(self.undo_point)
         self.tabs.addTab(self.view,'SEM и границы')
-        self.plot_page=QWidget();self.plot_layout=QVBoxLayout(self.plot_page);self.tabs.addTab(self.plot_page,'Толщина вдоль поверхности')
         self.hist_page=QWidget();self.hist_layout=QVBoxLayout(self.hist_page);self.tabs.addTab(self.hist_page,'Распределение')
-        self.table=QTableWidget();self.tabs.addTab(self.table,'Статистика и подгонка')
+        self.table=QTableWidget();self.tabs.addTab(self.table,'Статистика и параметры')
         self.statusBar().showMessage('Исходное изображение не изменяется. Автоматическая граница требует проверки.')
-        self.setStyleSheet('QGroupBox{font-weight:600;margin-top:10px;padding-top:12px} QPushButton{padding:7px} QTabBar::tab{padding:9px} QTextEdit{font-size:12px}')
+        apply_theme(self)
         geometry=self.settings.value('main/geometry')
         if isinstance(geometry,QByteArray):self.restoreGeometry(geometry)
         saved_size=self.settings.value('main/size')
@@ -395,13 +402,14 @@ class MainWindow(QMainWindow):
             self.invalidate();self.points=[];self.update_results()
         except Exception as exc:self.error(exc)
 
-    def analyze(self,checked: bool=False,use_surface: bool|None=None,anchors: list[list[float]]|None=None) -> None:
+    def analyze(self,checked: bool=False,use_surface: bool|None=None,anchors: list[list[float]]|None=None,*,full_structure: bool=False) -> None:
         """Запустить анализ копии проекта с выбранными параметрами ROI и QA."""
         if not self.project:return
         if self.worker and self.worker.isRunning():return
         snapshot=copy.deepcopy(self.project)
         if anchors is not None:snapshot.anchors=anchors
         snapshot.bottom=self.bottom.value();snapshot.sensitivity=self.sensitivity.value()
+        if full_structure:snapshot.configure_full_structure();use_surface=False
         snapshot.validation_config=self.settings.validation
         snapshot.orientation=self.orientation.currentData()
         snapshot.segmentation_backend=self.segmentation_mode.currentData()
@@ -416,6 +424,10 @@ class MainWindow(QMainWindow):
         self.worker.succeeded.connect(self.analysis_done);self.worker.failed.connect(self.analysis_failed)
         self.worker.finished.connect(lambda:self.set_busy(False))
         self.set_busy(True);self.statusBar().showMessage('Анализ в фоновом потоке…');self.worker.start()
+
+    def analyze_full_structure(self) -> None:
+        """Повторно найти контуры по всей видимой структуре без старой обрезки."""
+        self.analyze(use_surface=False,full_structure=True)
 
     def set_busy(self,busy: bool) -> None:
         """Исключить конкурирующие правки интерфейса во время рабочего потока."""
@@ -449,9 +461,8 @@ class MainWindow(QMainWindow):
         if self.project:
             self.project.scale_length_hint=self.scale_length.value() or None
             if self.project.calibration:
-                self.project.calibration.length_um=self.project.scale_length_hint
-                self.project.calibration.confirmed=False;self.project.calibration.nominal_confirmed=False
-                self.scale_confirm.setChecked(False)
+                self.project.calibration.set_nominal(self.project.scale_length_hint)
+                self.scale_confirm.blockSignals(True);self.scale_confirm.setChecked(self.project.calibration.confirmed);self.scale_confirm.blockSignals(False)
             self.update_results()
 
     def confirm_scale(self,checked: bool) -> None:
@@ -504,17 +515,21 @@ class MainWindow(QMainWindow):
         endpoints=sum(r['endpoint'] for r in p.rows)
         if endpoints:notes.append(f'Ближайшая точка на конце S: {endpoints}; возможен краевой эффект поля зрения.')
         self.status_text.setPlainText('\n\n'.join(notes))
-        self._replace_plot(self.plot_layout,thickness_figure(p.rows,p.display_k,p.status))
+        self.status_banner.setText(p.status+f'  ·  Измерений: {len(p.rows)}  ·  Единицы: '+('мкм' if p.display_k else 'px'))
         fits=fit_distributions(p.values(preview=True),p.independent) if p.rows else []
         self._replace_plot(self.hist_layout,histogram_figure(p.values(preview=True),p.display_k,fits,p.status))
         entries=[['Статус',p.status]]
         if p.rows:
-            for key,value in summarize(p.values(preview=True)).items():entries.append([key,str(value) if value is not None else 'Не определено'])
+            for key,value in summarize(p.values(preview=True)).items():
+                entries.append([SUMMARY_LABELS[key],f'{value:.6g}' if value is not None else 'Не определено'])
             entries.append(['Единицы','мкм' if p.display_k else 'px'])
         for f in fits:
-            entries.extend([[f['name']+' параметры',str(f.get('parameters'))],
-                            [f['name']+' χ² / df / p',f"{f.get('chi2')} / {f.get('df')} / {f.get('p_value')}"],
-                            [f['name']+' предупреждения','\n'.join(f['warnings'])]])
+            name=MODEL_LABELS[f['name']];unit='мкм' if p.display_k else 'px'
+            for parameter in distribution_parameters(f,unit):
+                entries.append([name+' · '+parameter['symbol'],f"{parameter['value']:.6g} {parameter['unit']}\n"+parameter['description']])
+            if not f.get('parameters'):entries.append([name,'Подгонка не определена'])
+            entries.extend([[name+' · χ² / df / p',f"{f.get('chi2')} / {f.get('df')} / {f.get('p_value')}"],
+                            [name+' · примечания','\n'.join(f['warnings'])]])
         self.table.setColumnCount(2);self.table.setRowCount(len(entries));self.table.setHorizontalHeaderLabels(['Показатель','Значение'])
         for i,row in enumerate(entries):
             for j,value in enumerate(row):
@@ -554,7 +569,7 @@ class MainWindow(QMainWindow):
 
     def activate_batch_project(self,project: Project) -> None:
         """Открыть выбранное поле пакета для обычной ручной правки S/G."""
-        self.project=project;self.surface_manual=bool(project.manual_edits);self.points=[]
+        self.project=project;self.surface_manual=any(edit.get('kind')=='surface' for edit in project.manual_edits);self.points=[]
         self.sync_controls();self.set_image();self.update_results();self.fit()
 
     def orientation_changed(self,*args: object) -> None:

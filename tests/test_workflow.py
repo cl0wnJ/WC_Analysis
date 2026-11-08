@@ -17,8 +17,9 @@ def test_roundtrip_export_and_original_unchanged(tmp_path):
     p.calibration=Calibration([[0,0],[100,0]],10,confirmed=True)
     out=export_results(p,tmp_path/'out')
     assert sha256(path)==before
-    expected=['overlay.png','thickness.png','histogram.png','measurements.csv','statistics.xlsx','project.json','analysis.json']
+    expected=['overlay.png','histogram.png','measurements.csv','statistics.xlsx','project.json','analysis.json']
     assert all((out/f).stat().st_size>100 for f in expected)
+    assert not (out/'thickness.png').exists()
     restored=Project.restore(out/'project.json')
     assert restored.k==pytest.approx(.1)
     assert len(restored.rows)==len(p.rows)
@@ -27,6 +28,7 @@ def test_roundtrip_export_and_original_unchanged(tmp_path):
     d=json.loads((out/'analysis.json').read_text(encoding='utf-8'))
     assert d['summary']['N']==len(p.rows)
     assert all(f['p_value'] is None for f in d['fits'])
+    assert all('named_parameters' in f for f in d['fits'])
     from PIL import Image
     assert Image.open(out/'overlay.png').size==(640,480)
 

@@ -15,7 +15,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy import ndimage as ndi
 
-from image_processing import sha256
+from image_processing import sha256,remove_service_marks
 from neural_data import read_manifest,split_groups,inner_from_fine_mask,sample_mask,pixel_identity
 from orientation import Frame,detect_orientation,validate_layer
 from segmentation import SegmentationResult,detect_surface
@@ -137,10 +137,23 @@ def predict_probability(model: nn.Module,image: NDArray,patch: int=256,device: s
     return probability[pad:pad+h,pad:pad+w]
 
 
+def normalize_sem_brightness(image: NDArray,sample: NDArray[np.bool_],reference: float=.6) -> tuple[NDArray[np.float32],float]:
+    """Компенсировать различие яркости SEM одним коэффициентом по образцу.
+
+    Геометрия и исходные интенсивности не изменяются. Внешний фон, буквы
+    и глубокие поры не участвуют в оценке; это входное преобразование сети.
+    """
+    values=image[sample&(image>.1)]
+    if len(values)<100:raise ValueError('Недостаточно видимых пикселей образца для коррекции яркости.')
+    gain=float(np.clip(reference/max(float(np.median(values)),.05),.4,3))
+    return np.clip(image*gain,0,1).astype(np.float32),gain
+
+
 def train_model(directory: str|Path,output: str|Path,*,epochs: int=30,steps_per_epoch: int=24,
                 patch: int=256,batch_size: int=2,base: int=16,device: str='auto',seed: int=42,
                 callback: Callable[[dict[str,Any]],None]|None=None,
-                cancelled: Callable[[],bool]|None=None) -> Path:
+                cancelled: Callable[[],bool]|None=None,validation_fraction: float=.2,
+                initial_model: str|Path|None=None) -> Path:
     """Обучить по подтверждённым маскам; валидация — по целым группам.
 
     На единственном кадре обучение разрешено как эксперимент, но метрика
@@ -149,6 +162,11 @@ def train_model(directory: str|Path,output: str|Path,*,epochs: int=30,steps_per_
     torch=require_torch();target=resolve_device(device)
     if not 1<=epochs<=1000 or not 1<=steps_per_epoch<=1000:raise ValueError('Некорректное число эпох/шагов.')
     if not 1<=batch_size<=8 or not 64<=patch<=512 or patch%8:raise ValueError('Некорректные батч или размер патча.')
+    if not 0<=validation_fraction<1:raise ValueError('Доля независимой проверки должна лежать в [0,1).')
+    destination=Path(output)
+    if not str(destination).endswith('.wcmodel.npz'):destination=destination.with_suffix('.wcmodel.npz')
+    if initial_model and destination.resolve()==Path(initial_model).resolve():
+        raise ValueError('Для дообучения укажите новый файл: исходная модель сохраняется.')
     records=read_manifest(directory)
     if not records:raise ValueError('Нет подтверждённых обучающих разметок.')
     if any(not r.get('annotation_confirmed') for r in records):raise ValueError('В выборке есть неподтверждённые маски.')
@@ -164,14 +182,28 @@ def train_model(directory: str|Path,output: str|Path,*,epochs: int=30,steps_per_
         identity=pixel_identity(image)
         if record.get('pixel_id') and record['pixel_id']!=identity:raise ValueError('ID пикселей не совпадает с обучающим файлом.')
         record['pixel_id']=identity
+        # Нормировка по образцу задаётся одинаково при обучении и анализе.
+        image,_=normalize_sem_brightness(image,labels!=255)
         arrays.append((image,labels))
         edge=ndi.binary_dilation(labels==1)&(labels==0)
         boundary.append(np.argwhere(edge))
-    train_ids,val_ids=split_groups(records,seed=seed)
+    # Даже при обучении на всех примерах сначала проверяем идентичность групп.
+    split_groups(records,seed=seed)
+    train_ids,val_ids=split_groups(records,fraction=validation_fraction,seed=seed) if validation_fraction else (list(range(len(records))),[])
     torch.manual_seed(seed)
     if target=='cuda':torch.cuda.manual_seed_all(seed);torch.cuda.reset_peak_memory_stats()
-    rng=np.random.default_rng(seed);model=build_model(base).to(target)
-    optimizer=torch.optim.AdamW(model.parameters(),lr=1e-3,weight_decay=1e-4)
+    rng=np.random.default_rng(seed);prior={};parent_hash=None
+    if initial_model:
+        model,prior,_=load_checkpoint(initial_model,target);base=int(prior['base_channels']);parent_hash=sha256(initial_model)
+        prior_sources=set(prior.get('train_sources',[])+prior.get('validation_sources',[])+prior.get('prior_seen_sources',[]))
+        prior_pixels=set(prior.get('train_pixel_ids',[])+prior.get('validation_pixel_ids',[])+prior.get('prior_seen_pixel_ids',[]))
+        prior_groups=set(prior.get('train_groups',[])+prior.get('validation_groups',[])+prior.get('prior_seen_groups',[]))
+        if any(records[i]['source_id'] in prior_sources or records[i].get('pixel_id') in prior_pixels
+               or (records[i].get('group_id') or records[i]['source_id']) in prior_groups for i in val_ids):
+            raise ValueError('Начальная модель уже видела проверочную группу. Нужны новые независимые группы или явное обучение без валидации.')
+    else:model=build_model(base).to(target)
+    learning_rate=3e-4 if initial_model else 1e-3
+    optimizer=torch.optim.AdamW(model.parameters(),lr=learning_rate,weight_decay=1e-4)
     history=[];best_score=-np.inf;best_state=None
 
     def make_batch() -> tuple[torch.Tensor,torch.Tensor,torch.Tensor]:
@@ -221,6 +253,13 @@ def train_model(directory: str|Path,output: str|Path,*,epochs: int=30,steps_per_
     groups=lambda indices:sorted({records[i].get('group_id') or records[i]['source_id'] for i in indices})
     metadata={'format':'wc-unet-v1','input_channels':1,'base_channels':base,'patch_size':patch,
               'normalization':'(gray_0_1 - 0.5) / 0.25','seed':seed,'epochs':epochs,
+              'initial_model_sha256':parent_hash,'learning_rate':learning_rate,
+              'total_epochs':int(prior.get('total_epochs',prior.get('epochs',0)))+epochs,
+              'prior_seen_sources':sorted(set(prior.get('train_sources',[])+prior.get('validation_sources',[])+prior.get('prior_seen_sources',[]))),
+              'prior_seen_pixel_ids':sorted(set(prior.get('train_pixel_ids',[])+prior.get('validation_pixel_ids',[])+prior.get('prior_seen_pixel_ids',[]))),
+              'prior_seen_groups':sorted(set(prior.get('train_groups',[])+prior.get('validation_groups',[])+prior.get('prior_seen_groups',[]))),
+              'photometry':'sample_median_gain_v1','reference_sample_median':.6,
+              'validation_fraction':validation_fraction,
               'steps_per_epoch':steps_per_epoch,'batch_size':batch_size,'history':history,
               'train_sources':[records[i]['source_id'] for i in train_ids],
               'validation_sources':[records[i]['source_id'] for i in val_ids],
@@ -228,7 +267,8 @@ def train_model(directory: str|Path,output: str|Path,*,epochs: int=30,steps_per_
               'validation_pixel_ids':[records[i].get('pixel_id') for i in val_ids if records[i].get('pixel_id')],
               'train_groups':groups(train_ids),'validation_groups':groups(val_ids),
               'validation_dice':float(best_score) if val_ids else None,
-              'validation_note':'Нет независимой проверки: единственная группа.' if not val_ids else 'Разделение по группам; это не металлографическая аттестация.',
+              'validation_note':('Независимая проверка явно отключена; это обучающая подгонка.' if validation_fraction==0 else
+                                 'Нет независимой проверки: единственная группа.') if not val_ids else 'Разделение по группам; это не металлографическая аттестация.',
               'data_hashes':[record['data_sha256'] for record in records],
               'device_used':target,'torch_version':torch.__version__,
               'peak_vram_mb':torch.cuda.max_memory_allocated()/2**20 if target=='cuda' else None,
@@ -249,19 +289,33 @@ def segment_neural(gray: NDArray,bottom: int,model_path: str|Path,*,orientation:
     if side is None:raise ValueError(found.warning)
     frame=Frame((bottom,gray.shape[1]),side);roi=frame.image(gray[:bottom])
     s=frame.to_canonical(surface) if surface is not None else detect_surface(roi,len(roi))[0]
+    mask=frame.image(valid[:bottom]) if valid is not None else np.ones_like(roi,bool)
+    roi=remove_service_marks(roi,mask)
+    sample=sample_mask(s,roi.shape)
     model,metadata,target=load_checkpoint(model_path,device)
+    gain=1.;fallback=False
+    if metadata.get('photometry')=='sample_median_gain_v1':
+        roi,gain=normalize_sem_brightness(roi,sample&mask,float(metadata.get('reference_sample_median',.6)))
     probability=predict_probability(model,roi,int(metadata['patch_size']),target)
-    fine=(probability<.5)&sample_mask(s,roi.shape)
+    fine=(probability<.5)&sample
     # Удаляются только небольшие дырки внутри fine-компоненты. Сам контур
     # не сводится к средней координате: выступы крупного зерна сохраняются.
-    g=inner_from_fine_mask(fine)
+    try:g=inner_from_fine_mask(fine)
+    except ValueError:
+        if metadata.get('photometry'):raise
+        # Старая модель обучалась без нормировки. Повторная попытка разрешена
+        # с явной диагностикой и никогда не получает положительный автостатус.
+        corrected,gain=normalize_sem_brightness(roi,sample&mask)
+        probability=predict_probability(model,corrected,int(metadata['patch_size']),target)
+        g=inner_from_fine_mask((probability<.5)&sample);fallback=True
     s=frame.to_original(s);g=frame.to_original(g)
     validate_layer(s,g,(bottom,gray.shape[1]),side)
-    seen=(image_hash in metadata.get('train_sources',[])+metadata.get('validation_sources',[]) or
-          pixel_identity(gray[:bottom]) in metadata.get('train_pixel_ids',[])+metadata.get('validation_pixel_ids',[]))
+    seen=(image_hash in metadata.get('train_sources',[])+metadata.get('validation_sources',[])+metadata.get('prior_seen_sources',[]) or
+          pixel_identity(gray[:bottom]) in metadata.get('train_pixel_ids',[])+metadata.get('validation_pixel_ids',[])+metadata.get('prior_seen_pixel_ids',[]))
     heldout=(len(metadata.get('train_groups',[]))>=2 and len(metadata.get('validation_groups',[]))>=1
              and metadata.get('validation_dice') is not None and metadata['validation_dice']>=.9)
-    if seen:note='Кадр использовался для обучения/выбора модели: это демонстрация, а не независимая проверка.'
+    if fallback:note='Применена коррекция яркости для старой модели; результат необходимо проверить вручную.'
+    elif seen:note='Кадр использовался для обучения/выбора модели: это демонстрация, а не независимая проверка.'
     elif not heldout:note='Нет достаточной независимой проверки модели: нужны дополнительные размеченные группы.'
     else:note='Нейросетевой контур предварительный; независимая метрика не доказывает физический смысл перехода.'
     confidence=float(np.mean(np.abs(probability-.5)*2))
@@ -270,5 +324,6 @@ def segment_neural(gray: NDArray,bottom: int,model_path: str|Path,*,orientation:
                  'coordinate_system':'original_xy','model_sha256':sha256(model_path),
                  'model_path':str(Path(model_path).resolve()),'model_device':target,
                  'model_validation_dice':metadata.get('validation_dice'),'model_training_image':seen,
-                 'model_warning':note,'segmentation_reliable':bool(heldout and not seen)}
+                 'photometric_gain':gain,'legacy_photometry_retry':fallback,
+                 'model_warning':note,'segmentation_reliable':bool(heldout and not seen and not fallback)}
     return SegmentationResult(s,g,confidence,[note,'Вероятность сети не является аттестованной погрешностью положения G.'],diagnostics)

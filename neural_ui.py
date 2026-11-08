@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (QCheckBox,QComboBox,QDialog,QDoubleSpinBox,QFileD
 from app_settings import ApplicationSettings
 from neural_data import import_red_annotation,read_manifest,save_sample
 from workflow import Project
+from ui_widgets import (SafeComboBox as QComboBox,SafeSpinBox as QSpinBox,
+                        SafeDoubleSpinBox as QDoubleSpinBox,apply_theme)
 
 
 class NeuralWorker(QThread):
@@ -40,13 +42,15 @@ class NeuralTrainingDialog(QDialog):
     def __init__(self,settings: ApplicationSettings,project: Project|None=None,parent: QWidget|None=None) -> None:
         """Создать инструменты без импорта тяжёлого PyTorch до запуска обучения."""
         super().__init__(parent);self.settings=settings;self.project=project;self.worker: NeuralWorker|None=None
+        apply_theme(self)
         self.setWindowTitle('WC — разметки и обучение нейросети');self.resize(850,730)
         layout=QVBoxLayout(self)
         note=QLabel('Сеть обучается на чистых серых изображениях. Красная копия задаёт только маску. '
                     'Одна группа позволяет эксперимент, но не проверку на новых снимках.')
         note.setWordWrap(True);layout.addWidget(note)
         form=QFormLayout();layout.addLayout(form)
-        default_data=Path(__file__).parent/'training_data'/'D4_reference'
+        default_data=Path(__file__).parent/'training_data'/'WC_references_v2'
+        if not (default_data/'manifest.json').exists():default_data=default_data.with_name('D4_reference')
         if not (default_data/'manifest.json').exists():default_data=default_data.parent
         self.dataset=QLineEdit(str(settings.value('neural/dataset',default_data)))
         row=QHBoxLayout();row.addWidget(self.dataset);self.folder_button=QPushButton('Выбрать папку');row.addWidget(self.folder_button)
@@ -62,6 +66,10 @@ class NeuralTrainingDialog(QDialog):
         self.current_button=QPushButton('Добавить текущий проверенный проект');buttons.addWidget(self.current_button)
         self.import_button.clicked.connect(self.import_pair);self.current_button.clicked.connect(self.add_current)
         self.count_label=QLabel();self.count_label.setWordWrap(True);layout.addWidget(self.count_label)
+        self.use_validation=QCheckBox('Выделять отдельные группы для независимой проверки')
+        self.use_validation.setChecked(True)
+        self.use_validation.setToolTip('Если выключено, сеть обучается на всех разметках, а независимая точность не оценивается.')
+        layout.addWidget(self.use_validation)
         params=QFormLayout();layout.addLayout(params)
         self.epochs=QSpinBox();self.epochs.setRange(1,1000);self.epochs.setValue(30);params.addRow('Эпохи:',self.epochs)
         self.steps=QSpinBox();self.steps.setRange(1,1000);self.steps.setValue(24);params.addRow('Шагов за эпоху:',self.steps)
@@ -73,6 +81,10 @@ class NeuralTrainingDialog(QDialog):
         params.addRow('Вычисления:',self.device)
         self.output=QLineEdit(str(Path(__file__).parent/'models'/'wc_unet.wcmodel.npz'))
         params.addRow('Файл модели:',self.output)
+        self.initial_model=QLineEdit();self.initial_model.setPlaceholderText('Пусто — обучить с нуля')
+        initial_row=QHBoxLayout();initial_row.addWidget(self.initial_model)
+        self.initial_button=QPushButton('Выбрать');self.initial_button.clicked.connect(self.choose_initial_model);initial_row.addWidget(self.initial_button)
+        params.addRow('Продолжить обучение модели:',initial_row)
         train_buttons=QHBoxLayout();layout.addLayout(train_buttons)
         self.train_button=QPushButton('Обучить');self.cancel_button=QPushButton('Остановить');self.cancel_button.setEnabled(False)
         self.load_button=QPushButton('Выбрать готовую модель для анализа')
@@ -105,7 +117,8 @@ class NeuralTrainingDialog(QDialog):
         """Не допускать гонки импорта и записи обучающих файлов."""
         for control in (self.dataset,self.group,self.folder_button,self.import_button,self.current_button,
                         self.train_button,self.load_button,self.epochs,self.steps,self.patch,self.batch,
-                        self.device,self.output,self.nominal,self.annotation_checked):control.setEnabled(not busy)
+                        self.device,self.output,self.nominal,self.annotation_checked,self.use_validation,
+                        self.initial_model,self.initial_button):control.setEnabled(not busy)
         self.cancel_button.setEnabled(busy)
 
     def import_pair(self) -> None:
@@ -131,7 +144,9 @@ class NeuralTrainingDialog(QDialog):
         from neural_model import train_model
         dataset=self.dataset.text();output=self.output.text()
         params={'epochs':self.epochs.value(),'steps_per_epoch':self.steps.value(),
-                'patch':int(self.patch.currentText()),'batch_size':self.batch.value(),'device':self.device.currentData()}
+                'patch':int(self.patch.currentText()),'batch_size':self.batch.value(),'device':self.device.currentData(),
+                'validation_fraction':.2 if self.use_validation.isChecked() else 0.,
+                'initial_model':self.initial_model.text().strip() or None}
         self.log.append('Обучение: независимая validation Dice показывается только при отдельной группе.')
         self.run_job(lambda worker:train_model(dataset,output,**params,callback=worker.progress.emit,cancelled=worker.isInterruptionRequested))
 
@@ -154,6 +169,11 @@ class NeuralTrainingDialog(QDialog):
         """Передать путь модели основному анализу, не выполняя расчёт самовольно."""
         path,_=QFileDialog.getOpenFileName(self,'Модель WC U-Net',str(Path(self.output.text()).parent),'WC model (*.wcmodel.npz)')
         if path:self.settings.set_value('neural/model_path',path);self.modelSelected.emit(path)
+
+    def choose_initial_model(self) -> None:
+        """Выбрать начальные веса для дообучения; сохранение идёт в новый файл."""
+        path,_=QFileDialog.getOpenFileName(self,'Начальная модель для дообучения',str(Path(__file__).parent/'models'),'WC model (*.wcmodel.npz)')
+        if path:self.initial_model.setText(path)
 
     def cancel(self) -> None:
         """Отмена проверяется между батчами; прежняя готовая модель сохраняется."""

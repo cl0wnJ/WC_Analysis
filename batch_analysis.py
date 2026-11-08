@@ -19,7 +19,7 @@ from visualization import (comparison_figure,save_figure,comparison_thickness_fi
                            distributions_figure,comparable_items)
 from orientation import SIDE_LABELS
 from app_settings import DEFAULT_SCALE_BAR_UM
-from image_processing import sha256
+from image_processing import sha256,detect_service_marks,suggest_analysis_extent
 from quality_control import ValidationConfig, AUTO_PASSED, NEEDS_REVIEW, USER_CONFIRMED
 
 
@@ -43,6 +43,30 @@ def collect_images(paths: Sequence[str | Path] = (),folder: str | Path | None = 
         if path.suffix.lower() not in ('.tif','.tiff'):continue
         unique[str(path).casefold()]=str(path)
     return list(unique.values())
+
+
+def apply_nominal_length(items: Sequence[BatchItem],length_um: float,paths: set[str]|None=None) -> int:
+    """Явная массовая смена номинала без общего коэффициента мкм/px.
+
+    Пиксельные концы каждой линейки и расстояния сохраняются. Изменённые
+    калибровки теряют подтверждение, одинаковые значения не инвалидируются.
+    """
+    if not np.isfinite(length_um) or length_um<=0:raise ValueError('Укажите положительную длину линейки в мкм.')
+    changed=0
+    for item in items:
+        if paths is not None and item.path not in paths:continue
+        p=item.project
+        if p is None:continue
+        previous=p.calibration.length_um if p.calibration else p.scale_length_hint
+        p.scale_length_hint=length_um
+        modified=p.calibration.set_nominal(length_um) if p.calibration else previous!=length_um
+        if modified:
+            changed+=1
+            p.manual_edits.append({'kind':'calibration_nominal','old_length_um':previous,'length_um':length_um,
+                                   'scope':'batch_all' if paths is None else 'batch_selected',
+                                   'created_utc':datetime.now(timezone.utc).isoformat()})
+            if p.rows:p.check_quality()
+    return changed
 
 
 def comparison_record(item: BatchItem) -> dict[str, Any]:
@@ -84,7 +108,7 @@ def analyze_batch(paths: Sequence[str | Path],output: str | Path,
                   existing_projects: Mapping[str,Project] | None = None,
                   validation_config: ValidationConfig | None = None,
                   segmentation_backend: str|None=None,model_path: str|None=None,
-                  neural_device: str='auto') -> list[BatchItem]:
+                  neural_device: str='auto',full_structure: bool=False) -> list[BatchItem]:
     """Ошибка одного файла не прерывает остальные. Номиналы не подтверждают k.
 
     lengths_um — отображение полного пути в номинал; никакого общего масштаба.
@@ -107,8 +131,12 @@ def analyze_batch(paths: Sequence[str | Path],output: str | Path,
                     (p.segmentation_backend!=segmentation_backend or
                      (segmentation_backend=='neural' and (p.model_path!=model_path or
                        (model_path and Path(model_path).is_file() and p.diagnostics.get('model_sha256')!=sha256(model_path))))))
+            if full_structure:
+                marks=detect_service_marks(p.gray);extent=suggest_analysis_extent(p.gray,marks)
+                change=change or p.bottom!=extent or p.service_rectangles!=marks or not p.exclude_service_marks
             if change and previous is not None and p.boundaries_reviewed:
                 raise ValueError('Подтверждённый проект сохранён. Для смены алгоритма откройте кадр в редакторе и выполните явный повторный анализ.')
+            if full_structure and change:p.configure_full_structure()
             if segmentation_backend is not None:
                 p.segmentation_backend=segmentation_backend
                 if segmentation_backend=='neural':p.model_path=model_path;p.neural_device=neural_device
@@ -120,7 +148,7 @@ def analyze_batch(paths: Sequence[str | Path],output: str | Path,
             else:
                 p.orientation=orientation
                 p.analyze()
-                if change:p.diagnostics['reanalysis_reason']='Явно выбран другой метод сегментации или модель в пакетном окне.'
+                if change:p.diagnostics['reanalysis_reason']='Явно изменены алгоритм, модель или область анализа в пакетном окне.'
         except Exception as exc:
             item.error=f'{type(exc).__name__}: {exc}'
             if item.project is not None:item.project.warnings.append(item.error)

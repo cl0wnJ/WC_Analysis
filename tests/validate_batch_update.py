@@ -61,8 +61,7 @@ def validate(output: str|Path) -> dict[str,Any]:
     dialog.grab().save(str(out/'batch_distributions.png'))
     graph_sizes.append(dialog.distribution_panel.canvas.height())
     dialog.graph_tabs.setCurrentIndex(2);settle(app)
-    dialog.grab().save(str(out/'batch_individual.png'))
-    graph_sizes.append(dialog.image_panel.canvas.height())
+    dialog.grab().save(str(out/'batch_parameters.png'))
     dialog.close();settle(app)
     historical=ROOT/'results/ui_update_validation/existing_results_before.json'
     preserved=[];changed=[]

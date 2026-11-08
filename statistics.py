@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 from typing import Any
+from collections.abc import Sequence
 import importlib.util
 from pathlib import Path
 import sysconfig
@@ -18,6 +19,51 @@ import warnings as _warnings
 import numpy as np
 from numpy.typing import ArrayLike,NDArray
 from scipy import stats as _stats
+
+MODEL_LABELS={'normal':'Нормальное','lognormal':'Логнормальное','emg':'EMG'}
+SUMMARY_LABELS={'N':'Количество измерений','mean':'Средняя толщина','median':'Медианная толщина',
+                'min':'Минимальная толщина','max':'Максимальная толщина','std':'Стандартное отклонение (SD)',
+                'q25':'25-й процентиль','q75':'75-й процентиль'}
+
+
+def distribution_parameters(fit: dict[str,Any],unit: str='px') -> list[dict[str,Any]]:
+    """Именованные параметры с физическими единицами вместо списка SciPy.
+
+    Для EMG SciPy хранит K=1/(σλ), а не λ. Для логнормального распределения
+    shape=σ_ln, scale=exp(μ_ln); логарифм относится к d/(1 единица длины).
+    Исходный массив parameters сохраняется для обратной совместимости.
+    """
+    params=fit.get('parameters')
+    if params is None or not np.isfinite(params).all():return []
+    rows=[]
+    def add(name: str,symbol: str,value: float,units: str,description: str) -> None:
+        """Одна строка модели для интерфейса, JSON и Excel."""
+        rows.append({'name':name,'symbol':symbol,'value':float(value),'unit':units,'description':description})
+    if fit['name']=='normal':
+        mu,sigma=params;add('mu','μ',mu,unit,'Среднее нормального распределения')
+        add('sigma','σ',sigma,unit,'Стандартное отклонение нормального распределения')
+    elif fit['name']=='lognormal':
+        sigma,loc,scale=params
+        if sigma<=0 or scale<=0:return []
+        add('mu_log','μ_ln',np.log(scale),'безразм.',f'Среднее ln(d / 1 {unit}) при loc=0')
+        add('sigma_log','σ_ln',sigma,'безразм.',f'Стандартное отклонение ln(d / 1 {unit})')
+        add('median','exp(μ_ln)',scale,unit,'Медиана толщины при фиксированном loc=0')
+        if loc!=0:add('loc','loc',loc,unit,'Сдвиг логнормальной модели')
+    elif fit['name']=='emg':
+        k,mu,sigma=params
+        if k<=0 or sigma<=0:return []
+        add('mu','μ',mu,unit,'Среднее гауссовской компоненты EMG, не среднее всей EMG')
+        add('sigma','σ',sigma,unit,'Стандартное отклонение гауссовской компоненты')
+        add('lambda','λ',1/(k*sigma),'1/'+unit,'Скорость экспоненциальной компоненты: λ=1/(Kσ)')
+        add('tau','τ',k*sigma,unit,'Среднее экспоненциальной компоненты: τ=1/λ')
+    return rows
+
+
+def format_distribution_parameters(fit: dict[str,Any],unit: str='px',separator: str='; ') -> str:
+    """Читаемая подпись μ = …; σ = …; λ = … с единицами каждой величины."""
+    rows=distribution_parameters(fit,unit)
+    if not rows:return 'Параметры не определены'
+    return separator.join(f"{r['symbol']} = {r['value']:.6g} {r['unit']}" for r in rows)
 
 
 def _values(values: ArrayLike) -> NDArray[np.float64]:
@@ -40,7 +86,7 @@ def summarize(values: ArrayLike) -> dict[str,int|float|None]:
                 std=float(a.std(ddof=1)) if len(a)>1 else None,q25=float(np.percentile(a,25)),q75=float(np.percentile(a,75)))
 
 
-def fit_distributions(values: ArrayLike,independent: bool=False) -> list[dict[str,Any]]:
+def fit_distributions(values: ArrayLike,independent: bool=False,*,models: Sequence[str]|None=None) -> list[dict[str,Any]]:
     """MLE-подгонка и приближённый χ² с ν=K−1−p.
 
     Зависимые локальные измерения не дают валидного стандартного p-value.
@@ -48,6 +94,7 @@ def fit_distributions(values: ArrayLike,independent: bool=False) -> list[dict[st
     """
     a=_values(values);n=len(a);output=[]
     for name,dist,nparams in [('normal',_stats.norm,2),('lognormal',_stats.lognorm,2),('emg',_stats.exponnorm,3)]:
+        if models is not None and name not in models:continue
         result=dict(name=name,parameters=None,estimated_parameters=nparams,chi2=None,df=None,p_value=None,
                     edges=[],observed=[],expected=[],warnings=[])
         notes=result['warnings']

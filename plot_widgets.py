@@ -35,7 +35,7 @@ class PlotPanel(QWidget):
         layout=QVBoxLayout(self);layout.setContentsMargins(0,0,0,0)
         self.canvas=FigureCanvasQTAgg(Figure(figsize=(11,6),constrained_layout=True))
         self.canvas.setSizePolicy(QSizePolicy.Policy.Expanding,QSizePolicy.Policy.Expanding)
-        self.canvas.setMinimumHeight(400)
+        self.canvas.setMinimumHeight(350)
         self.toolbar=NavigationToolbar2QT(self.canvas,self)
         controls=QHBoxLayout();controls.addWidget(self.toolbar,1)
         self.export_button=QPushButton('PNG · 300 DPI');self.export_button.clicked.connect(self.export_png)
@@ -44,7 +44,7 @@ class PlotPanel(QWidget):
         self.detach_button.clicked.connect(self.open_separate);self.detach_button.setVisible(not detached)
         controls.addWidget(self.detach_button)
         layout.addLayout(controls);layout.addWidget(self.canvas,1)
-        self.setMinimumHeight(445)
+        self.setMinimumHeight(395)
 
     def set_builder(self, builder: Callable[[],Figure]) -> None:
         """Обновить данные; изменение размеров затем обслуживает сам Qt-холст."""

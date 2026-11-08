@@ -23,6 +23,8 @@ def main() -> int:
     trained.add_argument('--patch',type=int,default=256);trained.add_argument('--batch-size',type=int,default=2)
     trained.add_argument('--device',choices=['auto','cpu','cuda'],default='auto')
     trained.add_argument('--seed',type=int,default=42)
+    trained.add_argument('--train-all',action='store_true',help='обучить на всех разметках без независимой проверки (эксперимент)')
+    trained.add_argument('--initial-model',help='продолжить обучение модели; старый файл не изменяется')
     sub.add_parser('hardware',help='фактические CUDA/GPU/VRAM')
     args=parser.parse_args()
     try:
@@ -41,7 +43,8 @@ def main() -> int:
                 """Показывать loss отдельно от независимой validation Dice."""
                 print(json.dumps(entry,ensure_ascii=False),flush=True)
             print(train_model(args.dataset,args.output,epochs=args.epochs,steps_per_epoch=args.steps,
-                              patch=args.patch,batch_size=args.batch_size,device=args.device,seed=args.seed,callback=progress))
+                              patch=args.patch,batch_size=args.batch_size,device=args.device,seed=args.seed,callback=progress,
+                              validation_fraction=0 if args.train_all else .2,initial_model=args.initial_model))
         else:
             from neural_model import hardware_info
             print(json.dumps(hardware_info(),ensure_ascii=False,indent=2))

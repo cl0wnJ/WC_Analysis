@@ -33,7 +33,7 @@ def test_tabs_resize_detach_png_and_persistent_settings(tmp_path):
     assert dialog.graph_tabs.count()==3
     assert dialog.default_scale.value()==DEFAULT_SCALE_BAR_UM
     panel=dialog.comparison_panel
-    assert panel.canvas.height()>=400
+    assert panel.canvas.height()>=350
     assert abs(panel.canvas.figure.bbox.width-panel.canvas.width())<2
     assert abs(panel.canvas.figure.bbox.height-panel.canvas.height())<2
     before=panel.canvas.width();dialog.resize(dialog.width()+220,dialog.height()+100);events(app)
@@ -113,7 +113,8 @@ def test_fifty_files_selection_and_one_canvas_per_tab(tmp_path):
     dialog.table.selectRow(12);dialog.compare_selected();events(app)
     assert len(dialog.plotted_items())==1
     dialog.graph_tabs.setCurrentIndex(1);events(app)
-    assert dialog.distribution_panel.canvas.height()>=400
+    assert dialog.distribution_panel.canvas.height()>=350
     dialog.graph_tabs.setCurrentIndex(2);events(app)
-    assert len(dialog.image_panel.canvas.figure.axes)==1
+    assert dialog.parameter_table.rowCount()==2
+    assert {dialog.parameter_table.item(row,2).text() for row in range(2)}=={'μ','σ'}
     dialog.close();events(app)

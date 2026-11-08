@@ -157,6 +157,13 @@ def import_red_annotation(raw_path: str|Path,marked_path: str|Path,directory: st
     project=Project.open(raw_path,length_um=length_um);project.orientation=orientation
     if bottom is not None:project.bottom=bottom
     frame=project.frame;roi=frame.image(project.gray[:project.bottom]);barrier=frame.image(red[:project.bottom])
+    rows=np.flatnonzero(barrier.any(axis=1))
+    if not len(rows):raise ValueError('Красная линия не найдена в области анализа.')
+    edge_gap=max(8,round(len(barrier)*.007))
+    extended=0
+    for start,stop,source_row in [(0,int(rows[0]),int(rows[0])),(int(rows[-1])+1,len(barrier),int(rows[-1]))]:
+        if 0<stop-start<=edge_gap:
+            columns=np.flatnonzero(barrier[source_row]);barrier[start:stop,columns]=True;extended+=stop-start
     from segmentation import detect_surface
     surface,_=detect_surface(roi,len(roi))
     components,_=ndi.label(~barrier)
@@ -169,6 +176,7 @@ def import_red_annotation(raw_path: str|Path,marked_path: str|Path,directory: st
     project.surface=frame.to_original(surface);project.inner=frame.to_original(inner)
     project.diagnostics={'boundary_representation':'polyline','segmentation_backend':'annotation',
                          'segmentation_reliable':False,'annotation_sha256':sha256(marked_path),
+                         'annotation_edge_extension_px':extended,
                          'annotation_path':str(Path(marked_path).resolve())}
     project.warnings=['Импортирована пользовательская разметка; масштаб и границы измерительного проекта ещё не подтверждены.']
     project.manual_edits.append({'kind':'red_annotation_import','source_sha256':sha256(marked_path)})

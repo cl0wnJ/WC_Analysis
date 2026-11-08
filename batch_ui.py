@@ -24,10 +24,12 @@ from batch_analysis import (BatchItem,collect_images,analyze_batch,comparison_re
 from orientation import SIDE_LABELS
 from plot_widgets import PlotPanel
 from quality_control import ValidationConfig,AUTO_PASSED,NEEDS_REVIEW,USER_CONFIRMED
-from statistics import fit_distributions
-from visualization import (comparison_thickness_figure,distributions_figure,
-                           thickness_figure,histogram_figure)
+from statistics import fit_distributions,distribution_parameters,MODEL_LABELS
+from visualization import comparison_thickness_figure,distributions_figure,histogram_figure
+from batch_analysis import apply_nominal_length
 from workflow import Project
+from ui_widgets import (SafeComboBox as QComboBox,SafeSpinBox as QSpinBox,
+                        SafeDoubleSpinBox as QDoubleSpinBox,SafeTabWidget as QTabWidget,apply_theme)
 
 PATH_ROLE=Qt.ItemDataRole.UserRole
 SORT_ROLE=Qt.ItemDataRole.UserRole+1
@@ -55,7 +57,8 @@ class BatchWorker(QThread):
                  parent: QWidget|None=None,*,confirmed_nominals: set[str]|None=None,
                  existing_projects: dict[str,Project]|None=None,
                  validation_config: ValidationConfig|None=None,
-                 segmentation_backend: str|None=None,model_path: str|None=None,neural_device: str='auto') -> None:
+                 segmentation_backend: str|None=None,model_path: str|None=None,neural_device: str='auto',
+                 full_structure: bool=False) -> None:
         """Сохранить входы потока и отдельное согласие с номиналами линеек."""
         super().__init__(parent)
         self.paths=paths;self.output=output;self.lengths=lengths
@@ -63,6 +66,7 @@ class BatchWorker(QThread):
         self.existing_projects=existing_projects or {}
         self.validation_config=validation_config
         self.segmentation_backend=segmentation_backend;self.model_path=model_path;self.neural_device=neural_device
+        self.full_structure=full_structure
 
     def run(self) -> None:
         """Передать готовые проекты сигналами; ручные флаги никогда не включать."""
@@ -72,7 +76,7 @@ class BatchWorker(QThread):
                 confirmed_nominals=self.confirmed_nominals,
                 existing_projects=self.existing_projects,
                 validation_config=self.validation_config,segmentation_backend=self.segmentation_backend,
-                model_path=self.model_path,neural_device=self.neural_device)
+                model_path=self.model_path,neural_device=self.neural_device,full_structure=self.full_structure)
             self.succeeded.emit(result)
         except Exception as exc:self.failed.emit(f'{type(exc).__name__}: {exc}')
 
@@ -87,26 +91,30 @@ class BatchDialog(QDialog):
         super().__init__(parent)
         self.settings=settings or getattr(parent,'settings',None) or ApplicationSettings()
         self.setWindowTitle('WC — пакетный анализ и сравнение')
+        apply_theme(self)
         self.resize(1480,1000)
         self.items: list[BatchItem]=[]
         self.nominals: dict[str,float|None]={}
         self.worker: BatchWorker|None=None
         self.compare_paths: set[str]|None=None
         self._refreshing=False;self._plot_pending=False;self._closing=False
+        self._parameter_cache: dict[tuple,list[dict]]={}
         self._columns_initialized=self.settings.boolean('batch/columns_initialized',False)
         layout=QVBoxLayout(self)
+        title=QLabel('Пакетная обработка SEM');title.setStyleSheet('font-size:21px;font-weight:600;padding:6px;color:#244b76')
+        layout.addWidget(title)
 
         buttons=QHBoxLayout();layout.addLayout(buttons)
         self.add_files_button=self.button(buttons,'Добавить TIFF',self.add_files)
         self.folder_button=self.button(buttons,'Добавить папку',self.add_folder)
         self.restore_button=self.button(buttons,'Открыть пакет',self.restore)
-        self.run_button=self.button(buttons,'Обработать / продолжить пакет',self.start)
-        self.inspect_button=self.button(buttons,'Открыть выбранный снимок',self.open_selected)
-        self.export_button=self.button(buttons,'Обновить общий экспорт',self.export)
+        self.run_button=self.button(buttons,'Анализировать пакет',self.start);self.run_button.setObjectName('primaryAction')
+        self.inspect_button=self.button(buttons,'Открыть снимок',self.open_selected)
+        self.export_button=self.button(buttons,'Экспорт данных пакета',self.export);self.export_button.setObjectName('exportAction')
 
         output_row=QHBoxLayout();layout.addLayout(output_row)
         output_row.addWidget(QLabel('Новая папка результатов:'))
-        self.output=QLineEdit(str(Path(__file__).parent/'results/batch'))
+        self.output=QLineEdit(str(Path(__file__).parent/'results/batch_v2'))
         output_row.addWidget(self.output)
         self.output_button=self.button(output_row,'Выбрать папку',self.choose_output)
         self.validation_button=self.button(output_row,'Параметры автопроверки',self.validation_options)
@@ -117,7 +125,9 @@ class BatchDialog(QDialog):
         for label,key in [('Параметры каждого проекта',None),('Текстурный (прежний)','texture'),('U-Net · экспериментальный','neural')]:
             self.segmentation_mode.addItem(label,key)
         algorithm_row.addWidget(self.segmentation_mode)
-        default_model=Path(__file__).parent/'models'/'D4_experimental.wcmodel.npz'
+        default_model=Path(__file__).parent/'models'/'WC_references_v2_refined.wcmodel.npz'
+        if not default_model.exists():default_model=default_model.with_name('WC_references_v2.wcmodel.npz')
+        if not default_model.exists():default_model=default_model.with_name('D4_experimental.wcmodel.npz')
         self.model_file=QLineEdit(str(self.settings.value('neural/model_path',str(default_model) if default_model.exists() else '')))
         self.model_file.setPlaceholderText('Модель *.wcmodel.npz');algorithm_row.addWidget(self.model_file,1)
         self.model_button=self.button(algorithm_row,'Модель…',self.choose_model)
@@ -127,18 +137,23 @@ class BatchDialog(QDialog):
         self.segmentation_mode.currentIndexChanged.connect(self.algorithm_changed)
 
         defaults=QHBoxLayout();layout.addLayout(defaults)
-        defaults.addWidget(QLabel('Номинал новой линейки, мкм:'))
+        defaults.addWidget(QLabel('Подпись линейки, мкм:'))
         self.default_scale=QDoubleSpinBox();self.default_scale.setRange(.001,1e6)
         self.default_scale.setDecimals(3);self.default_scale.setValue(self.settings.default_scale_um)
         self.default_scale.valueChanged.connect(self.default_changed);defaults.addWidget(self.default_scale)
+        self.apply_all_nominal=self.button(defaults,'Применить всем снимкам',self.apply_nominal_all)
+        self.apply_selected_nominal=self.button(defaults,'Применить выделенным',self.apply_nominal_selected)
+        defaults.addStretch()
+        confirmation=QHBoxLayout();layout.addLayout(confirmation)
         self.nominal_consent=QCheckBox('Номиналы линеек в таблице проверены')
         self.nominal_consent.setToolTip('Это согласие с надписью, например 50 мкм. Концы каждой линейки проверяет алгоритм; ручное подтверждение границ не устанавливается.')
-        defaults.addWidget(self.nominal_consent,1)
-        self.confirm_button=self.button(defaults,'Подтвердить все выбранные результаты',self.confirm_selected)
+        confirmation.addWidget(self.nominal_consent,1)
+        self.confirm_button=self.button(confirmation,'Подтвердить выделенные результаты',self.confirm_selected)
         self.confirm_button.setToolTip('Явное ручное подтверждение границ и масштаба выделенных строк от имени пользователя. Предупреждения сохраняются.')
 
-        help_text=QLabel('Галочки у файлов выбирают данные для графиков. Ctrl/Shift выделяют строки для открытия и ручного подтверждения. '
-                        'Автопроверка разрешает предварительные результаты, но не заменяет визуального подтверждения.')
+        self.full_structure=QCheckBox('Анализировать всю видимую структуру; исключать только надписи')
+        self.full_structure.setChecked(self.settings.boolean('analysis/full_structure',True));layout.addWidget(self.full_structure)
+        help_text=QLabel('Галочки выбирают снимки для сравнения. Ctrl/Shift выделяют строки для изменения масштаба и проверки.')
         help_text.setWordWrap(True);layout.addWidget(help_text)
         self.splitter=QSplitter(Qt.Orientation.Vertical)
         self.splitter.setChildrenCollapsible(False);self.splitter.setHandleWidth(8)
@@ -206,20 +221,19 @@ class BatchDialog(QDialog):
         self.distribution_panel=PlotPanel(self.settings);distribution_layout.addWidget(self.distribution_panel,1)
         self.graph_tabs.addTab(distribution_page,'Распределения толщины')
 
-        image_page=QWidget();image_layout=QVBoxLayout(image_page);image_controls=QHBoxLayout()
-        self.image_file=QComboBox();image_controls.addWidget(self.image_file,1)
-        self.image_kind=QComboBox();self.image_kind.addItems(['Толщина вдоль поверхности','Гистограмма'])
-        image_controls.addWidget(self.image_kind);image_layout.addLayout(image_controls)
-        self.image_panel=PlotPanel(self.settings);image_layout.addWidget(self.image_panel,1)
-        self.graph_tabs.addTab(image_page,'Графики по снимкам')
-        self.graph_tabs.setMinimumHeight(485)
+        self.parameter_table=QTableWidget(0,5)
+        self.parameter_table.setHorizontalHeaderLabels(['Снимок','Распределение','Параметр','Значение','Единицы'])
+        self.parameter_table.setAlternatingRowColors(True);self.parameter_table.setWordWrap(False)
+        self.parameter_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.parameter_table.horizontalHeader().setStretchLastSection(True)
+        self.graph_tabs.addTab(self.parameter_table,'Параметры распределений')
+        self.graph_tabs.setMinimumHeight(440)
         self.splitter.setSizes([290,560])
         self.splitter.setStretchFactor(0,1);self.splitter.setStretchFactor(1,2)
         self.info=QLabel('Нет выбранных файлов.');layout.addWidget(self.info)
 
         for signal in (self.bins.valueChanged,self.density.currentIndexChanged,
-                       self.histogram_mode.currentIndexChanged,self.histogram_file.currentIndexChanged,
-                       self.image_file.currentIndexChanged,self.image_kind.currentIndexChanged):
+                       self.histogram_mode.currentIndexChanged,self.histogram_file.currentIndexChanged):
             signal.connect(self.request_plot_update)
         self.graph_tabs.currentChanged.connect(self.update_active_plot)
         geometry=self.settings.value('batch/geometry')
@@ -292,6 +306,27 @@ class BatchDialog(QDialog):
     def default_changed(self,value: float) -> None:
         """Сохранить предложение для следующих файлов; существующие не менять."""
         self.settings.set_value('calibration/default_um',value)
+        self.nominal_consent.setChecked(False)
+
+    def apply_nominal_all(self) -> None:
+        """Применить подпись линейки ко всем строкам по явному действию."""
+        self.apply_bulk_nominal(None)
+
+    def apply_nominal_selected(self) -> None:
+        """Изменить только выделенные Ctrl/Shift строки, независимо от сортировки."""
+        paths=self.selected_paths()
+        if not paths:self.info.setText('Выделите строки таблицы для изменения номинала.');return
+        self.apply_bulk_nominal(paths)
+
+    def apply_bulk_nominal(self,paths: set[str]|None) -> None:
+        """Изменить номиналы, обновить редактор и явно снять старые подтверждения."""
+        value=self.default_scale.value();apply_nominal_length(self.items,value,paths)
+        targets=[item for item in self.items if paths is None or item.path in paths]
+        for item in targets:self.nominals[item.path]=value
+        self.nominal_consent.setChecked(False);self.refresh_table();self.update_plot()
+        parent=self.parent()
+        if parent and getattr(parent,'project',None):parent.sync_controls();parent.update_results()
+        self.info.setText(f'Подпись {value:g} мкм применена к {len(targets)} снимкам. Изменённые масштабы требуют подтверждения.')
 
     def refresh_table(self) -> None:
         """Обновить строки, сохранив сортировку, выделение и ручную калибровку."""
@@ -356,7 +391,7 @@ class BatchDialog(QDialog):
 
     def refresh_file_selectors(self) -> None:
         """Сохранить выбор индивидуального поля при пересортировке/обработке."""
-        for combo in (self.histogram_file,self.image_file):
+        for combo in (self.histogram_file,):
             path=combo.currentData();combo.blockSignals(True);combo.clear()
             for item in self.items:combo.addItem(Path(item.path).name,item.path)
             index=combo.findData(path)
@@ -397,12 +432,12 @@ class BatchDialog(QDialog):
         if p:
             p.scale_length_hint=value or None
             if p.calibration:
-                p.calibration.length_um=value or None;p.calibration.confirmed=False;p.calibration.nominal_confirmed=False
+                p.calibration.set_nominal(value or None)
             if p.rows:p.check_quality()
             parent=self.parent()
             if parent and getattr(parent,'project',None) is p:
                 parent.sync_controls();parent.update_results()
-        self.refresh_table();self.update_plot()
+        self.nominal_consent.setChecked(False);self.refresh_table();self.update_plot()
 
     def start(self) -> None:
         """Обработать новые поля и проверить сохранённые, не затирая их значения."""
@@ -416,7 +451,8 @@ class BatchDialog(QDialog):
         self.worker=BatchWorker(paths,self.output.text(),lengths,self,confirmed_nominals=consent,
                                 existing_projects=previous,validation_config=self.settings.validation,
                                 segmentation_backend=self.segmentation_mode.currentData(),
-                                model_path=self.model_file.text().strip() or None,neural_device=self.neural_device.currentData())
+                                model_path=self.model_file.text().strip() or None,neural_device=self.neural_device.currentData(),
+                                full_structure=self.full_structure.isChecked())
         self.worker.progress.connect(self.progress);self.worker.succeeded.connect(self.batch_completed)
         self.worker.failed.connect(lambda error:QMessageBox.warning(self,'Ошибка пакетного анализа',error))
         self.worker.finished.connect(lambda:self.set_busy(False))
@@ -429,6 +465,8 @@ class BatchDialog(QDialog):
                        self.default_scale,self.nominal_consent,self.confirm_button,self.validation_button):
             widget.setEnabled(not busy)
         for widget in (self.segmentation_mode,self.model_file,self.model_button,self.neural_device):widget.setEnabled(not busy)
+        for widget in (self.apply_all_nominal,self.apply_selected_nominal):widget.setEnabled(not busy)
+        self.full_structure.setEnabled(not busy)
 
     def choose_model(self) -> None:
         """Выбрать локальную сеть для следующего явно запущенного пакета."""
@@ -509,25 +547,44 @@ class BatchDialog(QDialog):
         return next((item for item in self.items if item.path==path),None)
 
     def individual_figure(self,path: str|None,histogram: bool) -> Figure:
-        """Показать профиль или отдельную гистограмму, в px при неизвестном k."""
+        """Показать отдельную гистограмму, в px при неизвестном k."""
         item=self.project_by_path(path)
         if item is None or item.project is None or not item.project.rows:
-            return thickness_figure([],status='Выберите обработанный снимок.')
+            return histogram_figure([],status='Выберите обработанный снимок.')
         p=item.project;p.check_quality();k=p.display_k
         status=Path(item.path).name+' · '+p.status
-        if histogram:
-            models=self.selected_models()
-            fits=[f for f in fit_distributions(p.values(preview=True),p.independent) if f['name'] in models] if models else []
-            return histogram_figure(p.values(preview=True),k,fits,status,bins=self.bins.value(),
-                                    density=self.density.currentIndex()==0)
-        return thickness_figure(p.rows,k,status)
+        models=self.selected_models()
+        fits=fit_distributions(p.values(preview=True),p.independent,models=models) if models else []
+        return histogram_figure(p.values(preview=True),k,fits,status,bins=self.bins.value(),density=self.density.currentIndex()==0)
+
+    def update_parameter_table(self) -> None:
+        """Параметры всех отмеченных снимков с именами и единицами каждого поля."""
+        rows=[]
+        for item in self.plotted_items():
+            p=item.project
+            if p is None or not p.rows or item.error:continue
+            p.check_quality();unit='мкм' if p.display_k else 'px'
+            key=(p.quality_report.fingerprint,p.independent,self.selected_models(),unit)
+            if key not in self._parameter_cache:
+                self._parameter_cache[key]=fit_distributions(p.values(preview=True),p.independent,models=self.selected_models())
+            for fit in self._parameter_cache[key]:
+                parameters=distribution_parameters(fit,unit)
+                if not parameters:rows.append((Path(item.path).name,MODEL_LABELS[fit['name']],'—','Не определены','',"; ".join(fit['warnings'])))
+                for parameter in parameters:
+                    rows.append((Path(item.path).name,MODEL_LABELS[fit['name']],parameter['symbol'],
+                                 f"{parameter['value']:.6g}",parameter['unit'],parameter['description']))
+        self.parameter_table.setRowCount(len(rows))
+        for row,values in enumerate(rows):
+            for column,value in enumerate(values[:5]):
+                cell=QTableWidgetItem(value);cell.setToolTip(values[5]);cell.setFlags(cell.flags()&~Qt.ItemFlag.ItemIsEditable)
+                self.parameter_table.setItem(row,column,cell)
 
     def update_active_plot(self,*args: object) -> None:
         """Ленивая отрисовка: 50 полей не создают 50 одновременно открытых холстов."""
         if self._closing:return
         tab=self.graph_tabs.currentIndex()
         protected={Path(item.path).resolve() for item in self.items}
-        for panel in (self.comparison_panel,self.distribution_panel,self.image_panel):panel.protected_paths=protected
+        for panel in (self.comparison_panel,self.distribution_panel):panel.protected_paths=protected
         if tab==0:
             self.comparison_panel.set_builder(lambda:comparison_thickness_figure(self.plotted_items(),
                                                         show_minmax=self.show_minmax.isChecked()))
@@ -538,7 +595,7 @@ class BatchDialog(QDialog):
                 self.distribution_panel.set_builder(lambda:distributions_figure(self.plotted_items(),bins=self.bins.value(),
                     density=self.density.currentIndex()==0,models=self.selected_models()))
         else:
-            self.image_panel.set_builder(lambda:self.individual_figure(self.image_file.currentData(),self.image_kind.currentIndex()==1))
+            self.update_parameter_table()
 
     def update_plot(self) -> None:
         """Обновить активную вкладку; масштабирование уже созданного Figure ведёт Qt."""
@@ -601,6 +658,7 @@ class BatchDialog(QDialog):
         self.settings.set_value('plots/show_minmax',self.show_minmax.isChecked())
         self.settings.set_value('plots/histogram_mode',self.histogram_mode.currentIndex())
         self.settings.set_value('plots/tab',self.graph_tabs.currentIndex())
+        self.settings.set_value('analysis/full_structure',self.full_structure.isChecked())
         for name,box in self.fit_boxes.items():self.settings.set_value('plots/fit_'+name,box.isChecked())
         self.settings.sync()
 
