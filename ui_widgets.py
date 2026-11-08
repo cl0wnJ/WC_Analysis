@@ -1,7 +1,8 @@
 """Общие виджеты и оформление WC: колёсико прокручивает страницу, а не параметры."""
 from __future__ import annotations
 
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtCore import Qt,QSize
+from PySide6.QtGui import QColor,QWheelEvent
 from PySide6.QtWidgets import QComboBox,QDoubleSpinBox,QSpinBox,QTabBar,QTabWidget,QWidget
 
 
@@ -34,6 +35,18 @@ class SafeSpinBox(QSpinBox):
 
 class SafeTabBar(QTabBar):
     """Вкладки не переключаются при прокрутке страницы или графика."""
+    def tabInserted(self,index: int) -> None:
+        """Задать читаемый цвет независимо от системной темы Windows."""
+        super().tabInserted(index)
+        self.setTabTextColor(index,QColor('#24344b'))
+        self.setTabToolTip(index,self.tabText(index))
+
+    def tabSizeHint(self,index: int) -> QSize:
+        """Сохранить место для кириллицы при увеличенном масштабе экрана."""
+        size=super().tabSizeHint(index);metrics=self.fontMetrics()
+        return QSize(max(size.width(),metrics.horizontalAdvance(self.tabText(index))+32),
+                     max(size.height(),metrics.height()+22))
+
     def wheelEvent(self,event: QWheelEvent) -> None:
         """Сохранить текущую вкладку; мышь и клавиатура работают как обычно."""
         event.ignore()
@@ -44,6 +57,10 @@ class SafeTabWidget(QTabWidget):
     def __init__(self,parent: QWidget|None=None) -> None:
         """Установить защищённый QTabBar во всех окнах приложения."""
         super().__init__(parent);self.setTabBar(SafeTabBar(self))
+        self.tabBar().setElideMode(Qt.TextElideMode.ElideNone)
+        self.tabBar().setUsesScrollButtons(True)
+        self.tabBar().setExpanding(False)
+        self.setTabBarAutoHide(False)
 
 
 APP_STYLE="""
@@ -67,7 +84,8 @@ QTextEdit,QTableWidget { background:white; color:#24344b; border:1px solid #dce4
 QTableWidget { gridline-color:#e8eef6; alternate-background-color:#f7faff; }
 QHeaderView::section { background:#eaf0f8; color:#335675; border:0; border-bottom:1px solid #d6e1ed; padding:7px; font-weight:600; }
 QTabWidget::pane { border:1px solid #dbe4ef; background:white; border-radius:7px; }
-QTabBar::tab { padding:9px 15px; margin-right:3px; background:#e8eef7; border:0; color:#516780; }
+QTabBar { color:#24344b; font-size:10pt; font-weight:600; }
+QTabBar::tab { min-height:22px; padding:9px 15px; margin-right:3px; background:#e8eef7; border:0; color:#24344b; }
 QTabBar::tab:selected { background:white; color:#1c5dad; border-bottom:3px solid #3478cc; }
 QScrollArea { border:0; background:transparent; }
 QSplitter::handle { background:#e1e8f2; }
