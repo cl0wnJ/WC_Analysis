@@ -58,6 +58,9 @@ class Project:
     quality_report: QualityReport | None = None
     validation_config: ValidationConfig = field(default_factory=ValidationConfig)
     _rotation_cache: dict[str, float] = field(default_factory=dict, repr=False)
+    segmentation_backend: str = 'texture'
+    model_path: str | None = None
+    neural_device: str = 'auto'
 
     @classmethod
     def open(cls,path: str|Path,length_um: float|None=None) -> Project:
@@ -147,6 +150,8 @@ class Project:
             return USER_CONFIRMED
         if self.review_state == AUTO_PASSED:
             return AUTO_PASSED + ' — предварительный результат'
+        if self.segmentation_backend=='neural' and not self.boundaries_reviewed:
+            return 'НЕЙРОСЕТЬ: требуется проверка результата'
         if not self.boundaries_reviewed and self.diagnostics.get('segmentation_reliable') is False:
             return 'НЕНАДЁЖНАЯ G: требуется ручная коррекция границы'
         if not self.boundaries_reviewed:
@@ -164,12 +169,21 @@ class Project:
 
     def analyze(self,use_surface: bool=False) -> None:
         """Уточнить контуры прежним алгоритмом и автоматически проверить итог."""
-        result = segment(self.gray,self.bottom,self.sensitivity,self.anchors or None,
-                         self.surface if use_surface and len(self.surface)>1 else None,self.valid,self.orientation)
+        surface=self.surface if use_surface and len(self.surface)>1 else None
+        if self.segmentation_backend=='texture':
+            result = segment(self.gray,self.bottom,self.sensitivity,self.anchors or None,surface,self.valid,self.orientation)
+        elif self.segmentation_backend=='neural':
+            if not self.model_path:raise ValueError('Выберите обученную модель *.wcmodel.npz.')
+            if self.anchors:raise ValueError('Ориентир G используется в текстурном режиме. Для сети уберите ориентир; после анализа доступна ручная правка.')
+            from neural_model import segment_neural
+            result=segment_neural(self.gray,self.bottom,self.model_path,orientation=self.orientation,
+                                  surface=surface,valid=self.valid,device=self.neural_device,image_hash=self.image_hash)
+        else:raise ValueError('Неизвестный метод сегментации.')
         self.surface,self.inner = result.surface,result.inner
         if self.orientation=='AUTO':self.detected_orientation=result.diagnostics['orientation']
         self.warnings = result.warnings
-        self.diagnostics = result.diagnostics | {"texture_contrast_score":result.confidence,
+        score_key='neural_probability_margin' if self.segmentation_backend=='neural' else 'texture_contrast_score'
+        self.diagnostics = result.diagnostics | {score_key:result.confidence,
                                                 "segmentation_rectangles":self.rectangles.copy(),"auto_analyzed":True}
         self.boundaries_reviewed = False
         self.remeasure()
@@ -214,7 +228,9 @@ class Project:
                 "image_shape":list(self.gray.shape),"coordinate_convention":"xy; pixel centers; origin top left",
                 "calibration":self.calibration.to_dict() if self.calibration else None,
                 "parameters":{"bottom":self.bottom,"sensitivity":self.sensitivity,"step":self.step,
-                              "method":self.method,"normal_window":self.normal_window,"orientation":self.orientation},
+                              "method":self.method,"normal_window":self.normal_window,"orientation":self.orientation,
+                              "segmentation_backend":self.segmentation_backend,"model_path":self.model_path,
+                              "neural_device":self.neural_device},
                 "detected_orientation":self.detected_orientation,"footer_limit":self.footer_limit,
                 "scale_length_hint":self.scale_length_hint,
                 "manual_edits":self.manual_edits,"statuses":self.statuses,
@@ -257,7 +273,8 @@ class Project:
         else:
             p.calibration = None
         for key,value in d['parameters'].items():
-            if key not in ('bottom','sensitivity','step','method','normal_window','orientation'):
+            if key not in ('bottom','sensitivity','step','method','normal_window','orientation',
+                           'segmentation_backend','model_path','neural_device'):
                 raise ValueError("Неизвестный параметр проекта.")
             setattr(p,key,value)
         p.orientation=d['parameters'].get('orientation','RIGHT')

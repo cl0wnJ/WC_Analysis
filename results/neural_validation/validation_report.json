@@ -1,0 +1,265 @@
+{
+  "note": "Обучающий кадр использован для подгонки; указанные ошибки не оценивают перенос на новые SEM.",
+  "branch": "feature/neural-boundaries",
+  "raw_sha256": "48cc374bda783cef764b8e262b42e2314c28365cca7af96f5a66100d1a3c3a54",
+  "annotation_sha256": "c284d1d72751be47de7d534fa187ddd76135898fc6f29c055b2632acf8f7aa1b",
+  "model_sha256": "d124ecdb0a3ad29f1bafb4bfe815291e91accd0f6a332ff5406264a489d25ac3",
+  "hardware": {
+    "torch": "2.11.0+cu128",
+    "device": "cuda",
+    "gpu": "NVIDIA GeForce RTX 2060 SUPER",
+    "vram_gb": 7.99969482421875
+  },
+  "scale_bar_candidate_px": 98.0,
+  "scale_bar_nominal_from_visible_label_um": 10,
+  "scale_confirmed": false,
+  "old_boundary_error": {
+    "mean_symmetric_distance_px": 163.6449760419591,
+    "p95_distance_px": 293.2165499202034,
+    "max_distance_px": 342.4390550593008
+  },
+  "training_image_boundary_error": {
+    "mean_symmetric_distance_px": 4.130569216044685,
+    "p95_distance_px": 11.954008509065885,
+    "max_distance_px": 23.0
+  },
+  "model_validation_dice": null,
+  "training": {
+    "format": "wc-unet-v1",
+    "input_channels": 1,
+    "base_channels": 16,
+    "patch_size": 256,
+    "normalization": "(gray_0_1 - 0.5) / 0.25",
+    "seed": 42,
+    "epochs": 40,
+    "steps_per_epoch": 24,
+    "batch_size": 2,
+    "history": [
+      {
+        "epoch": 1,
+        "loss": 1.0577338263392448,
+        "validation_dice": null
+      },
+      {
+        "epoch": 2,
+        "loss": 0.8546074504653612,
+        "validation_dice": null
+      },
+      {
+        "epoch": 3,
+        "loss": 0.7204058629771074,
+        "validation_dice": null
+      },
+      {
+        "epoch": 4,
+        "loss": 0.6104960689942042,
+        "validation_dice": null
+      },
+      {
+        "epoch": 5,
+        "loss": 0.47335214416186017,
+        "validation_dice": null
+      },
+      {
+        "epoch": 6,
+        "loss": 0.3957132672270139,
+        "validation_dice": null
+      },
+      {
+        "epoch": 7,
+        "loss": 0.2889512348920107,
+        "validation_dice": null
+      },
+      {
+        "epoch": 8,
+        "loss": 0.2766130678355694,
+        "validation_dice": null
+      },
+      {
+        "epoch": 9,
+        "loss": 0.25539958477020264,
+        "validation_dice": null
+      },
+      {
+        "epoch": 10,
+        "loss": 0.19602876560141644,
+        "validation_dice": null
+      },
+      {
+        "epoch": 11,
+        "loss": 0.19472244443992773,
+        "validation_dice": null
+      },
+      {
+        "epoch": 12,
+        "loss": 0.1803903846691052,
+        "validation_dice": null
+      },
+      {
+        "epoch": 13,
+        "loss": 0.15601680148392916,
+        "validation_dice": null
+      },
+      {
+        "epoch": 14,
+        "loss": 0.148741629285117,
+        "validation_dice": null
+      },
+      {
+        "epoch": 15,
+        "loss": 0.14765713984767595,
+        "validation_dice": null
+      },
+      {
+        "epoch": 16,
+        "loss": 0.1962325076262156,
+        "validation_dice": null
+      },
+      {
+        "epoch": 17,
+        "loss": 0.13196381522963443,
+        "validation_dice": null
+      },
+      {
+        "epoch": 18,
+        "loss": 0.13810868871708712,
+        "validation_dice": null
+      },
+      {
+        "epoch": 19,
+        "loss": 0.14444574868927398,
+        "validation_dice": null
+      },
+      {
+        "epoch": 20,
+        "loss": 0.12257272098213434,
+        "validation_dice": null
+      },
+      {
+        "epoch": 21,
+        "loss": 0.11334836855530739,
+        "validation_dice": null
+      },
+      {
+        "epoch": 22,
+        "loss": 0.1114977435208857,
+        "validation_dice": null
+      },
+      {
+        "epoch": 23,
+        "loss": 0.10250382420296471,
+        "validation_dice": null
+      },
+      {
+        "epoch": 24,
+        "loss": 0.10049780171054105,
+        "validation_dice": null
+      },
+      {
+        "epoch": 25,
+        "loss": 0.11282022297382355,
+        "validation_dice": null
+      },
+      {
+        "epoch": 26,
+        "loss": 0.1640527235964934,
+        "validation_dice": null
+      },
+      {
+        "epoch": 27,
+        "loss": 0.10545689410840471,
+        "validation_dice": null
+      },
+      {
+        "epoch": 28,
+        "loss": 0.10214214042449991,
+        "validation_dice": null
+      },
+      {
+        "epoch": 29,
+        "loss": 0.09640420818080504,
+        "validation_dice": null
+      },
+      {
+        "epoch": 30,
+        "loss": 0.0973998539460202,
+        "validation_dice": null
+      },
+      {
+        "epoch": 31,
+        "loss": 0.14360499599327645,
+        "validation_dice": null
+      },
+      {
+        "epoch": 32,
+        "loss": 0.14611724919329086,
+        "validation_dice": null
+      },
+      {
+        "epoch": 33,
+        "loss": 0.08639260179673632,
+        "validation_dice": null
+      },
+      {
+        "epoch": 34,
+        "loss": 0.08307851602633794,
+        "validation_dice": null
+      },
+      {
+        "epoch": 35,
+        "loss": 0.10822642439355452,
+        "validation_dice": null
+      },
+      {
+        "epoch": 36,
+        "loss": 0.09688390527541439,
+        "validation_dice": null
+      },
+      {
+        "epoch": 37,
+        "loss": 0.09333484790598352,
+        "validation_dice": null
+      },
+      {
+        "epoch": 38,
+        "loss": 0.13532113004475832,
+        "validation_dice": null
+      },
+      {
+        "epoch": 39,
+        "loss": 0.08619376551359892,
+        "validation_dice": null
+      },
+      {
+        "epoch": 40,
+        "loss": 0.09242822617913286,
+        "validation_dice": null
+      }
+    ],
+    "train_sources": [
+      "48cc374bda783cef764b8e262b42e2314c28365cca7af96f5a66100d1a3c3a54"
+    ],
+    "validation_sources": [],
+    "train_groups": [
+      "D4_reference"
+    ],
+    "validation_groups": [],
+    "validation_dice": null,
+    "validation_note": "Нет независимой проверки: единственная группа.",
+    "data_hashes": [
+      "abd795f171795c823bff0d3135e1b473ac22c0c97f34612835da83a2954585f2"
+    ],
+    "device_used": "cuda",
+    "torch_version": "2.11.0+cu128",
+    "peak_vram_mb": 236.6484375,
+    "created_utc": "2026-11-08T11:05:20.260783+00:00"
+  },
+  "review_state": "Требуется проверка",
+  "boundaries_reviewed": false,
+  "quality_warnings": [
+    "Граница крупнозернистого слоя: Кадр использовался для обучения/выбора модели: это демонстрация, а не независимая проверка.",
+    "Единицы и индивидуальная калибровка: Физический номинал не подтверждён либо автоматическое обнаружение линейки ненадёжно."
+  ],
+  "N_px_measurements": 100,
+  "source_files_unchanged": true
+}

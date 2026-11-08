@@ -113,7 +113,10 @@ def project_fingerprint(project: Project, *, geometry_only: bool = False) -> str
     }
     if not geometry_only:
         data.update(rows=project.rows, calibration=asdict(project.calibration) if project.calibration else None,
-                    reliable=project.diagnostics.get('segmentation_reliable'), footer_limit=project.footer_limit)
+                    reliable=project.diagnostics.get('segmentation_reliable'), footer_limit=project.footer_limit,
+                    representation=project.diagnostics.get('boundary_representation'),
+                    backend=project.segmentation_backend,model_path=project.model_path,
+                    model_sha256=project.diagnostics.get('model_sha256'))
     digest.update(json.dumps(data, sort_keys=True, default=str).encode('utf-8'))
     return digest.hexdigest()
 
@@ -178,14 +181,21 @@ def evaluate_quality(project: Project, config: ValidationConfig | None = None) -
 
     if geometry_ok:
         plausible = True
-        for contour in (project.surface, project.inner):
+        for index,contour in enumerate((project.surface, project.inner)):
             c = project.frame.to_canonical(contour)
+            if index==1 and project.diagnostics.get('boundary_representation')=='polyline':
+                # Нависание отдельного зерна допускает обратный ход продольной
+                # координаты. Проверяем простоту кривой вместо принудительного x(y).
+                from measurements import check_simple_polyline
+                try:check_simple_polyline(c)
+                except ValueError:plausible=False
+                continue
             dv = np.diff(c[:, 1]); du = np.diff(c[:, 0])
             monotone = bool(np.all(dv > 0) or np.all(dv < 0))
             slope = np.abs(du) / np.maximum(np.abs(dv), 1e-12)
             plausible &= monotone and bool(np.max(slope, initial=0) <= config.maximum_contour_slope)
         add('continuity', 'Непрерывность контуров', plausible,
-            'Проверены порядок продольной координаты и ограничение наклона; крупные выбросы требуют осмотра.')
+            'Проверены поверхность-график и непрерывность G; для свободной кривой проверяется отсутствие самопересечений.')
 
     rows = project.rows
     measurement_ok = bool(rows)
@@ -220,9 +230,9 @@ def evaluate_quality(project: Project, config: ValidationConfig | None = None) -
             f'Доля минимумов на концах S: {ends:.1%}.')
 
     reliable = project.diagnostics.get('segmentation_reliable', True)
-    add('segmentation', 'Текстурная граница', reliable is not False,
+    add('segmentation', 'Граница крупнозернистого слоя', reliable is not False,
         'G не имеет явных признаков срыва поиска.' if reliable is not False else
-        'Текстурная граница ненадёжна; необходима визуальная проверка/коррекция.')
+        project.diagnostics.get('model_warning','Граница ненадёжна; необходима визуальная проверка/коррекция.'))
     try:
         cal = project.calibration
         if cal is None:

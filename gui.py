@@ -9,7 +9,7 @@ from PySide6.QtGui import (QImage,QPixmap,QPen,QColor,QPainterPath,QPolygonF,QPa
                           QMouseEvent,QWheelEvent,QCloseEvent)
 from PySide6.QtWidgets import (QMainWindow,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,
     QPushButton,QFileDialog,QMessageBox,QLabel,QDoubleSpinBox,QSpinBox,QComboBox,
-    QCheckBox,QTextEdit,QTabWidget,QGraphicsView,QGraphicsScene,QGraphicsEllipseItem,
+    QCheckBox,QTextEdit,QTabWidget,QGraphicsView,QGraphicsScene,QGraphicsEllipseItem,QLineEdit,
     QGraphicsItem,QSplitter,QScrollArea,QGroupBox,QTableWidget,QTableWidgetItem,QHeaderView,QApplication,
     QGraphicsSceneMouseEvent,QLayout)
 from matplotlib.figure import Figure
@@ -118,6 +118,7 @@ class MainWindow(QMainWindow):
         families=QFontDatabase.applicationFontFamilies(fontid)
         if families:QApplication.instance().setFont(QFont(families[0],9))
         self.resize(1450,960);self.project=None;self.worker=None;self.points=[];self.surface_manual=False;self.batch_dialog=None
+        self.neural_dialog=None
         root=QWidget();layout=QVBoxLayout(root);self.setCentralWidget(root)
         title=QLabel('WC  /  Количественный анализ слоя по SEM')
         title.setStyleSheet('font-size:21px;font-weight:600;color:#1e526c;padding:8px')
@@ -147,6 +148,16 @@ class MainWindow(QMainWindow):
         self.orientation.currentIndexChanged.connect(self.orientation_changed)
         form.addRow('Тёмная область',self.orientation)
         self.orientation_label=QLabel('Сторона не определена');self.orientation_label.setWordWrap(True);form.addRow(self.orientation_label)
+        self.segmentation_mode=QComboBox();self.segmentation_mode.addItem('Текстурный (прежний)','texture')
+        self.segmentation_mode.addItem('U-Net · экспериментальный','neural');form.addRow('Поиск границы',self.segmentation_mode)
+        default_model=Path(__file__).parent/'models'/'D4_experimental.wcmodel.npz'
+        self.model_file=QLineEdit(str(self.settings.value('neural/model_path',str(default_model) if default_model.exists() else '')))
+        self.model_file.setPlaceholderText('Обученная модель *.wcmodel.npz');form.addRow('Модель U-Net',self.model_file)
+        model_buttons=QHBoxLayout();self._button(model_buttons,'Модель…',self.choose_neural_model)
+        self.training_button=self._button(model_buttons,'Разметки / обучение…',self.open_neural_training);form.addRow(model_buttons)
+        self.neural_device=QComboBox()
+        for label,key in [('Авто: CUDA / CPU','auto'),('NVIDIA CUDA','cuda'),('CPU','cpu')]:self.neural_device.addItem(label,key)
+        form.addRow('Устройство сети',self.neural_device)
         self.bottom=QSpinBox();self.bottom.setRange(32,100000);self.bottom.setValue(844)
         form.addRow('ROI: y <',self.bottom)
         self.sensitivity=QDoubleSpinBox();self.sensitivity.setRange(.25,4);self.sensitivity.setSingleStep(.25);self.sensitivity.setValue(1)
@@ -163,7 +174,7 @@ class MainWindow(QMainWindow):
         editbox=QGroupBox('Разметка мышью');editform=QVBoxLayout(editbox)
         self.mode=QComboBox()
         for label,key in [('Перемещение','pan'),('Ориентир G → уточнение','guide'),('Правка S (красная)','surface'),
-                          ('Правка G (синяя)','inner'),('Масштаб: 2 точки','scale'),('Исключить прямоугольник','exclude'),('Проверка измерения','inspect')]:
+                          ('Правка G (синяя)','inner'),('Полная свободная кривая G','inner_curve'),('Масштаб: 2 точки','scale'),('Исключить прямоугольник','exclude'),('Проверка измерения','inspect')]:
             self.mode.addItem(label,key)
         self.mode.currentIndexChanged.connect(self.mode_changed);editform.addWidget(self.mode)
         self.apply_button=QPushButton('Применить точки');self.apply_button.clicked.connect(self.apply_points);editform.addWidget(self.apply_button)
@@ -219,7 +230,8 @@ class MainWindow(QMainWindow):
     def sync_controls(self) -> None:
         """Отобразить параметры проекта без повторного вызова их обработчиков."""
         p=self.project
-        controls=[self.bottom,self.sensitivity,self.step,self.method,self.normal_window,self.scale_length,self.scale_confirm,self.review,self.independent,self.orientation]
+        controls=[self.bottom,self.sensitivity,self.step,self.method,self.normal_window,self.scale_length,self.scale_confirm,self.review,self.independent,self.orientation,
+                  self.segmentation_mode,self.model_file,self.neural_device]
         for c in controls:c.blockSignals(True)
         self.bottom.setMaximum(p.footer_limit or p.gray.shape[0]);self.bottom.setValue(p.bottom)
         self.orientation.setCurrentIndex(self.orientation.findData(p.orientation))
@@ -228,6 +240,9 @@ class MainWindow(QMainWindow):
         self.scale_length.setValue((p.calibration.length_um or 0) if p.calibration else (p.scale_length_hint or 0))
         self.scale_confirm.setChecked(bool(p.calibration and p.calibration.confirmed))
         self.review.setChecked(p.boundaries_reviewed);self.independent.setChecked(p.independent)
+        self.segmentation_mode.setCurrentIndex(self.segmentation_mode.findData(p.segmentation_backend))
+        if p.model_path:self.model_file.setText(p.model_path)
+        self.neural_device.setCurrentIndex(self.neural_device.findData(p.neural_device))
         for c in controls:c.blockSignals(False)
 
     def set_image(self) -> None:
@@ -284,6 +299,7 @@ class MainWindow(QMainWindow):
         tips={'guide':'Точки вдоль ожидаемой G; «Применить» уточняет текстурой.',
               'surface':'Новый участок красной S: вдоль y для боковых сторон, вдоль x для верхней/нижней.',
               'inner':'Новый участок синей G: вдоль y для боковых сторон, вдоль x для верхней/нижней.',
+              'inner_curve':'Полная G: укажите точки по порядку от одного продольного края ROI до другого; выступы и обратные участки сохраняются.',
               'scale':'Два конца линейки, затем «Применить точки».',
               'exclude':'Два угла прямоугольника; исключение применяется сразу.',
               'inspect':'Щелчок около зелёного отрезка показывает его точные концы.'}
@@ -298,7 +314,7 @@ class MainWindow(QMainWindow):
         key=self.mode.currentData()
         if key=='inspect':self.inspect(x,y);return
         if key=='pan':return
-        if key in ('surface','inner','guide') and y>=self.project.bottom:
+        if key in ('surface','inner','inner_curve','guide') and y>=self.project.bottom:
             self.statusBar().showMessage('Точка за пределами ROI. Измените ROI и выполните анализ.');return
         self.points.append([float(x),float(y)])
         if key=='scale' and len(self.points)>2:self.points=self.points[-2:]
@@ -353,11 +369,17 @@ class MainWindow(QMainWindow):
                 self.project.calibration=cal;self.scale_confirm.setChecked(False);self.points=[];self.update_results();return
             if key=='guide':
                 anchors=points.tolist();self.points=[];self.analyze(use_surface=True,anchors=anchors);return
-            if key not in ('surface','inner'):return
+            if key not in ('surface','inner','inner_curve'):return
             p=self.project
             existing=p.surface if key=='surface' else p.inner
-            contour=edit_contour(existing,points,p.frame)
+            contour=points.copy() if key=='inner_curve' else edit_contour(existing,points,p.frame)
+            if key=='inner_curve' and p.frame.to_canonical(contour)[0,1]>p.frame.to_canonical(contour)[-1,1]:
+                contour=contour[::-1].copy()
             old=existing.copy()
+            old_representation=p.diagnostics.get('boundary_representation')
+            if key=='inner_curve':
+                from measurements import check_simple_polyline
+                check_simple_polyline(contour);p.diagnostics['boundary_representation']='polyline'
             if key=='surface':p.surface=contour
             else:p.inner=contour
             try:
@@ -365,6 +387,8 @@ class MainWindow(QMainWindow):
             except Exception:
                 if key=='surface':p.surface=old
                 else:p.inner=old
+                if old_representation is None:p.diagnostics.pop('boundary_representation',None)
+                else:p.diagnostics['boundary_representation']=old_representation
                 raise
             if key=='surface':self.surface_manual=True
             p.manual_edits.append({'kind':key,'points_original_xy':points.tolist(),'orientation':p.resolved_orientation})
@@ -380,6 +404,8 @@ class MainWindow(QMainWindow):
         snapshot.bottom=self.bottom.value();snapshot.sensitivity=self.sensitivity.value()
         snapshot.validation_config=self.settings.validation
         snapshot.orientation=self.orientation.currentData()
+        snapshot.segmentation_backend=self.segmentation_mode.currentData()
+        snapshot.model_path=self.model_file.text().strip() or None;snapshot.neural_device=self.neural_device.currentData()
         snapshot.step=self.step.value();snapshot.method=self.method.currentData();snapshot.normal_window=self.normal_window.value()
         if use_surface is None:use_surface=self.surface_manual
         if use_surface and len(snapshot.surface)>1:
@@ -505,6 +531,27 @@ class MainWindow(QMainWindow):
             self.batch_dialog.projectActivated.connect(self.activate_batch_project)
         self.batch_dialog.update_plot();self.batch_dialog.show();self.batch_dialog.raise_()
 
+    def choose_neural_model(self) -> None:
+        """Выбрать локальные численные веса, не заменяя текущие измерения."""
+        path,_=QFileDialog.getOpenFileName(self,'Модель WC U-Net',str(Path(__file__).parent/'models'),'WC model (*.wcmodel.npz)')
+        if path:self.set_neural_model(path)
+
+    def set_neural_model(self,path: str) -> None:
+        """Выбрать сеть для следующего анализа; ручные подтверждения не включать."""
+        self.model_file.setText(path);self.segmentation_mode.setCurrentIndex(self.segmentation_mode.findData('neural'))
+        self.settings.set_value('neural/model_path',path)
+        self.statusBar().showMessage('Модель выбрана. Запустите анализ; результаты непроверенной сети предварительные.')
+
+    def open_neural_training(self) -> None:
+        """Открыть управление разметками в составе основного приложения."""
+        from neural_ui import NeuralTrainingDialog
+        if self.neural_dialog is None:
+            self.neural_dialog=NeuralTrainingDialog(self.settings,self.project,self)
+            self.neural_dialog.projectImported.connect(self.activate_batch_project)
+            self.neural_dialog.modelSelected.connect(self.set_neural_model)
+        else:self.neural_dialog.project=self.project
+        self.neural_dialog.refresh_count();self.neural_dialog.show();self.neural_dialog.raise_()
+
     def activate_batch_project(self,project: Project) -> None:
         """Открыть выбранное поле пакета для обычной ручной правки S/G."""
         self.project=project;self.surface_manual=bool(project.manual_edits);self.points=[]
@@ -567,6 +614,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage('Дождитесь завершения пакетного анализа перед закрытием.');event.ignore();return
         if self.worker and self.worker.isRunning():
             self.statusBar().showMessage('Дождитесь окончания анализа перед закрытием.');event.ignore();return
+        if self.neural_dialog and self.neural_dialog.worker and self.neural_dialog.worker.isRunning():
+            self.statusBar().showMessage('Остановите обучение и дождитесь завершения рабочего потока.');event.ignore();return
         self.settings.set_value('main/geometry',self.saveGeometry())
         self.settings.set_value('main/size',self.size())
         self.settings.set_value('main/splitter',self.main_splitter.saveState())

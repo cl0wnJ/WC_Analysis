@@ -19,6 +19,7 @@ from visualization import (comparison_figure,save_figure,comparison_thickness_fi
                            distributions_figure,comparable_items)
 from orientation import SIDE_LABELS
 from app_settings import DEFAULT_SCALE_BAR_UM
+from image_processing import sha256
 from quality_control import ValidationConfig, AUTO_PASSED, NEEDS_REVIEW, USER_CONFIRMED
 
 
@@ -52,7 +53,8 @@ def comparison_record(item: BatchItem) -> dict[str, Any]:
                 method=None,step_px=None,error=item.error,review_state=NEEDS_REVIEW,auto_quality_passed=False,
                 nominal_confirmed=False,calibration_automatic=False,
                 N=0,mean_um=None,std_um=None,median_um=None,min_um=None,max_um=None,
-                status=item.error or 'Не обработан',output=item.output)
+                status=item.error or 'Не обработан',output=item.output,
+                segmentation_backend=None,model_sha256=None,model_training_image=None)
     if p is None:return record
     report=p.check_quality() if p.rows else None
     reliable=(report.passed or p.boundaries_reviewed) and not report.has_errors if report else False
@@ -63,6 +65,8 @@ def comparison_record(item: BatchItem) -> dict[str, Any]:
                   auto_quality_passed=bool(report and report.passed),
                   nominal_confirmed=bool(p.calibration and (p.calibration.confirmed or p.calibration.nominal_confirmed)),
                   calibration_automatic=p.display_k is not None and p.k is None)
+    record.update(segmentation_backend=p.segmentation_backend,model_sha256=p.diagnostics.get('model_sha256'),
+                  model_training_image=p.diagnostics.get('model_training_image'))
     if p.calibration and p.calibration.length_um is not None:
         record['scale_candidate_um_per_px']=p.calibration.um_per_px
     if report and report.warnings:record['status']+='; '+'; '.join(report.warnings)
@@ -78,7 +82,9 @@ def analyze_batch(paths: Sequence[str | Path],output: str | Path,
                   callback: Callable[[int,int,BatchItem],None] | None = None, *,
                   confirmed_nominals: set[str] | None = None,
                   existing_projects: Mapping[str,Project] | None = None,
-                  validation_config: ValidationConfig | None = None) -> list[BatchItem]:
+                  validation_config: ValidationConfig | None = None,
+                  segmentation_backend: str|None=None,model_path: str|None=None,
+                  neural_device: str='auto') -> list[BatchItem]:
     """Ошибка одного файла не прерывает остальные. Номиналы не подтверждают k.
 
     lengths_um — отображение полного пути в номинал; никакого общего масштаба.
@@ -97,14 +103,24 @@ def analyze_batch(paths: Sequence[str | Path],output: str | Path,
                 # повторным предложением номинала 50 мкм.
                 p=copy.deepcopy(previous)
             item.project=p
+            change=(segmentation_backend is not None and
+                    (p.segmentation_backend!=segmentation_backend or
+                     (segmentation_backend=='neural' and (p.model_path!=model_path or
+                       (model_path and Path(model_path).is_file() and p.diagnostics.get('model_sha256')!=sha256(model_path))))))
+            if change and previous is not None and p.boundaries_reviewed:
+                raise ValueError('Подтверждённый проект сохранён. Для смены алгоритма откройте кадр в редакторе и выполните явный повторный анализ.')
+            if segmentation_backend is not None:
+                p.segmentation_backend=segmentation_backend
+                if segmentation_backend=='neural':p.model_path=model_path;p.neural_device=neural_device
             if validation_config is not None:p.validation_config=validation_config
             if p.calibration and path in (confirmed_nominals or set()) and not p.calibration.confirmed:
                 p.calibration.nominal_confirmed=p.calibration.length_um is not None
-            if previous is not None and p.rows:
+            if previous is not None and p.rows and not change:
                 p.check_quality()
             else:
                 p.orientation=orientation
                 p.analyze()
+                if change:p.diagnostics['reanalysis_reason']='Явно выбран другой метод сегментации или модель в пакетном окне.'
         except Exception as exc:
             item.error=f'{type(exc).__name__}: {exc}'
             if item.project is not None:item.project.warnings.append(item.error)

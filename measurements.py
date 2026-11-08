@@ -113,6 +113,14 @@ def _excluded(p: NDArray[np.float64],q: NDArray[np.float64],mask: NDArray[np.boo
     return bool(np.any(mask[indices[:,1],indices[:,0]]))
 
 
+def check_simple_polyline(points: ArrayLike) -> None:
+    """Свободная G может изгибаться назад, но не должна пересекать саму себя."""
+    contour=_polyline(points)
+    for index in range(len(contour)-3):
+        try:_check_nonintersecting(contour[index:index+2],contour[index+2:])
+        except ValueError as exc:raise ValueError('Внутренняя граница имеет самопересечение.') from exc
+
+
 def measure(surface: ArrayLike,inner: ArrayLike,step: float=20.0,method: str='euclidean',
             exclusion_mask: ArrayLike|None=None,normal_window: float=15.0) -> list[Measurement]:
     """Локальная толщина: G→S минимум либо S→G первое пересечение нормали.

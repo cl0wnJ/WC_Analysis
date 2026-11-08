@@ -22,6 +22,9 @@ def main() -> int:
     parser.add_argument('--bottom',type=int)
     parser.add_argument('--normal-window',type=float,default=15.)
     parser.add_argument('--sensitivity',type=float,default=1.)
+    parser.add_argument('--segmentation',choices=['texture','neural'],default=None,help='метод выделения G; по умолчанию прежний текстурный')
+    parser.add_argument('--model',help='модель *.wcmodel.npz для нейросетевого режима')
+    parser.add_argument('--device',choices=['auto','cpu','cuda'],default='auto')
     args=parser.parse_args()
     if args.scale_length is not None:
         import math
@@ -35,7 +38,8 @@ def main() -> int:
         try:
             items=analyze_batch(paths,args.output or 'results/batch',
                                 {p:args.scale_length for p in paths} if args.scale_length is not None else {},args.orientation,
-                                confirmed_nominals=set(paths) if args.confirm_scale_nominal else set())
+                                confirmed_nominals=set(paths) if args.confirm_scale_nominal else set(),
+                                segmentation_backend=args.segmentation,model_path=args.model,neural_device=args.device)
             print(json.dumps([comparison_record(i) for i in items],ensure_ascii=False,indent=2))
             return 1 if any(i.error for i in items) else 0
         except (ValueError,OSError,RuntimeError) as exc:
@@ -44,6 +48,7 @@ def main() -> int:
         from workflow import Project,export_results
         try:
             p=Project.open(args.analyze,length_um=args.scale_length);p.orientation=args.orientation
+            p.segmentation_backend=args.segmentation or 'texture';p.model_path=args.model;p.neural_device=args.device
             p.step=args.step;p.method=args.method;p.normal_window=args.normal_window
             p.sensitivity=args.sensitivity
             if args.bottom is not None:p.bottom=args.bottom

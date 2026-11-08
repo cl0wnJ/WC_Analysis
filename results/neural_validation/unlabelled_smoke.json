@@ -1,0 +1,37 @@
+[
+  {
+    "file": "D-3.tif",
+    "ground_truth_available": false,
+    "accuracy": null,
+    "error": "Ориентация неоднозначна или внешний фон не виден в ROI. Выберите сторону вручную; проверьте отсечение служебной полосы.",
+    "source_unchanged": true
+  },
+  {
+    "file": "L-3.tif",
+    "ground_truth_available": false,
+    "accuracy": null,
+    "error": "Граница не покрывает поле: проверьте разметку или обучите модель на дополнительных кадрах.",
+    "source_unchanged": true
+  },
+  {
+    "file": "R-3.tif",
+    "ground_truth_available": false,
+    "accuracy": null,
+    "error": "Граница не покрывает поле: проверьте разметку или обучите модель на дополнительных кадрах.",
+    "source_unchanged": true
+  },
+  {
+    "file": "U-3.tif",
+    "ground_truth_available": false,
+    "accuracy": null,
+    "orientation": "TOP",
+    "contour_points": 457,
+    "review_state": "Требуется проверка",
+    "model_training_image": false,
+    "warnings": [
+      "Граница крупнозернистого слоя: Нет достаточной независимой проверки модели: нужны дополнительные размеченные группы.",
+      "Единицы и индивидуальная калибровка: Физический номинал не подтверждён либо автоматическое обнаружение линейки ненадёжно."
+    ],
+    "source_unchanged": true
+  }
+]

@@ -54,13 +54,15 @@ class BatchWorker(QThread):
     def __init__(self,paths: list[str],output: str,lengths: dict[str,float|None],
                  parent: QWidget|None=None,*,confirmed_nominals: set[str]|None=None,
                  existing_projects: dict[str,Project]|None=None,
-                 validation_config: ValidationConfig|None=None) -> None:
+                 validation_config: ValidationConfig|None=None,
+                 segmentation_backend: str|None=None,model_path: str|None=None,neural_device: str='auto') -> None:
         """Сохранить входы потока и отдельное согласие с номиналами линеек."""
         super().__init__(parent)
         self.paths=paths;self.output=output;self.lengths=lengths
         self.confirmed_nominals=confirmed_nominals or set()
         self.existing_projects=existing_projects or {}
         self.validation_config=validation_config
+        self.segmentation_backend=segmentation_backend;self.model_path=model_path;self.neural_device=neural_device
 
     def run(self) -> None:
         """Передать готовые проекты сигналами; ручные флаги никогда не включать."""
@@ -69,7 +71,8 @@ class BatchWorker(QThread):
                 callback=lambda i,n,item:self.progress.emit(i,n,item),
                 confirmed_nominals=self.confirmed_nominals,
                 existing_projects=self.existing_projects,
-                validation_config=self.validation_config)
+                validation_config=self.validation_config,segmentation_backend=self.segmentation_backend,
+                model_path=self.model_path,neural_device=self.neural_device)
             self.succeeded.emit(result)
         except Exception as exc:self.failed.emit(f'{type(exc).__name__}: {exc}')
 
@@ -107,6 +110,21 @@ class BatchDialog(QDialog):
         output_row.addWidget(self.output)
         self.output_button=self.button(output_row,'Выбрать папку',self.choose_output)
         self.validation_button=self.button(output_row,'Параметры автопроверки',self.validation_options)
+
+        algorithm_row=QHBoxLayout();layout.addLayout(algorithm_row)
+        algorithm_row.addWidget(QLabel('Выделение G:'))
+        self.segmentation_mode=QComboBox()
+        for label,key in [('Параметры каждого проекта',None),('Текстурный (прежний)','texture'),('U-Net · экспериментальный','neural')]:
+            self.segmentation_mode.addItem(label,key)
+        algorithm_row.addWidget(self.segmentation_mode)
+        default_model=Path(__file__).parent/'models'/'D4_experimental.wcmodel.npz'
+        self.model_file=QLineEdit(str(self.settings.value('neural/model_path',str(default_model) if default_model.exists() else '')))
+        self.model_file.setPlaceholderText('Модель *.wcmodel.npz');algorithm_row.addWidget(self.model_file,1)
+        self.model_button=self.button(algorithm_row,'Модель…',self.choose_model)
+        self.neural_device=QComboBox()
+        for label,key in [('Авто: CUDA / CPU','auto'),('CUDA','cuda'),('CPU','cpu')]:self.neural_device.addItem(label,key)
+        algorithm_row.addWidget(self.neural_device)
+        self.segmentation_mode.currentIndexChanged.connect(self.algorithm_changed)
 
         defaults=QHBoxLayout();layout.addLayout(defaults)
         defaults.addWidget(QLabel('Номинал новой линейки, мкм:'))
@@ -396,7 +414,9 @@ class BatchDialog(QDialog):
             lengths[path]=p.calibration.length_um if p.calibration else p.scale_length_hint
         consent=set(paths) if self.nominal_consent.isChecked() else set()
         self.worker=BatchWorker(paths,self.output.text(),lengths,self,confirmed_nominals=consent,
-                                existing_projects=previous,validation_config=self.settings.validation)
+                                existing_projects=previous,validation_config=self.settings.validation,
+                                segmentation_backend=self.segmentation_mode.currentData(),
+                                model_path=self.model_file.text().strip() or None,neural_device=self.neural_device.currentData())
         self.worker.progress.connect(self.progress);self.worker.succeeded.connect(self.batch_completed)
         self.worker.failed.connect(lambda error:QMessageBox.warning(self,'Ошибка пакетного анализа',error))
         self.worker.finished.connect(lambda:self.set_busy(False))
@@ -408,6 +428,19 @@ class BatchDialog(QDialog):
                        self.inspect_button,self.export_button,self.output_button,self.output,self.table,
                        self.default_scale,self.nominal_consent,self.confirm_button,self.validation_button):
             widget.setEnabled(not busy)
+        for widget in (self.segmentation_mode,self.model_file,self.model_button,self.neural_device):widget.setEnabled(not busy)
+
+    def choose_model(self) -> None:
+        """Выбрать локальную сеть для следующего явно запущенного пакета."""
+        path,_=QFileDialog.getOpenFileName(self,'Модель WC U-Net',str(Path(__file__).parent/'models'),'WC model (*.wcmodel.npz)')
+        if path:
+            self.model_file.setText(path);self.settings.set_value('neural/model_path',path)
+            self.segmentation_mode.setCurrentIndex(self.segmentation_mode.findData('neural'))
+
+    def algorithm_changed(self) -> None:
+        """Для нового нейросетевого расчёта предложить отдельную папку результатов."""
+        if self.segmentation_mode.currentData()=='neural' and Path(self.output.text())==Path(__file__).parent/'results/batch':
+            self.output.setText(str(Path(__file__).parent/'results/neural_batch'))
 
     def progress(self,index: int,total: int,item: BatchItem) -> None:
         """Обновлять один готовый проект, оставляя графики на основной нити Qt."""

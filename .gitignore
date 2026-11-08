@@ -71,3 +71,8 @@ Thumbs.db
 Desktop.ini
 .DS_Store
 segmentation_diagnostic.npz
+
+# Локальные разметки и веса экспериментальной нейросети
+training_data/
+models/
+*.wcmodel.npz

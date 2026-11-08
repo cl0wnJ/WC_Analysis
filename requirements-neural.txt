@@ -1,0 +1,4 @@
+# Дополнительный режим U-Net; обычное приложение работает без PyTorch.
+# Для NVIDIA в Windows используйте команду CUDA из NEURAL_GUIDE.md.
+-r requirements.txt
+torch>=2.11,<3
